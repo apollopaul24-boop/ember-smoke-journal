@@ -1,0 +1,417 @@
+import { useMemo, useState } from 'react';
+import { Trash2 } from 'lucide-react';
+import type { EmberSettings, SmokeEntry } from '../types/ember';
+import {
+  DEFAULT_CONTEXT_TAGS,
+  buildDayBuckets,
+  buildTimelineWithIntervals,
+  computeAverageIntervalMin,
+  computeIntervalDeltaMin,
+  computeTagDistribution,
+  computeTotals,
+  formatDurationCompact,
+  formatTimeHHMM,
+  startOfLocalDay,
+} from '../utils/analytics';
+import { ClaudeSpotArt } from './ClaudeArt';
+
+type RangeKey = 'today' | '7d' | '30d';
+
+interface RhythmViewProps {
+  entries: SmokeEntry[];
+  todayEntries: SmokeEntry[];
+  settings: EmberSettings;
+  onUpdateTag: (id: string, tag: string | undefined) => void;
+  onRemoveEntry: (id: string) => void;
+  onOpenBackfill: () => void;
+}
+
+export function RhythmView({
+  entries,
+  todayEntries,
+  settings,
+  onUpdateTag,
+  onRemoveEntry,
+  onOpenBackfill,
+}: RhythmViewProps) {
+  const [range, setRange] = useState<RangeKey>('today');
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+
+  const nowMs = Date.now();
+  const todayTotals = useMemo(() => computeTotals(todayEntries), [todayEntries]);
+  const todayTimeline = useMemo(() => buildTimelineWithIntervals(todayEntries), [todayEntries]);
+  const intervalDelta = useMemo(() => computeIntervalDeltaMin(entries, nowMs), [entries, nowMs]);
+
+  const periodDays = range === '30d' ? 30 : 7;
+  const buckets = useMemo(() => buildDayBuckets(entries, periodDays, nowMs), [entries, periodDays, nowMs]);
+  const periodEntries = useMemo(() => {
+    const cutoff = startOfLocalDay(nowMs) - (periodDays - 1) * 86400000;
+    return entries.filter((e) => e.timestamp >= cutoff);
+  }, [entries, periodDays, nowMs]);
+
+  const periodTotals = useMemo(() => computeTotals(periodEntries), [periodEntries]);
+  const periodAvgInterval = useMemo(() => computeAverageIntervalMin(periodEntries), [periodEntries]);
+  const tagDist = useMemo(() => computeTagDistribution(periodEntries), [periodEntries]);
+
+  const maxBarVal = useMemo(() => {
+    const peak = Math.max(settings.dailyQuota, ...buckets.map((b) => b.count), 4);
+    return peak + 1;
+  }, [buckets, settings.dailyQuota]);
+
+  const allTags = useMemo(
+    () => [
+      ...DEFAULT_CONTEXT_TAGS,
+      ...settings.customTags.filter((t) => !(DEFAULT_CONTEXT_TAGS as readonly string[]).includes(t)),
+    ],
+    [settings.customTags]
+  );
+
+  const activeDayBucket = useMemo(
+    () => (selectedDayKey ? buckets.find((b) => b.dateKey === selectedDayKey) ?? null : null),
+    [buckets, selectedDayKey]
+  );
+
+  const subtitle = useMemo(() => {
+    if (range === 'today') {
+      if (intervalDelta !== null && intervalDelta > 0) {
+        return `平均间隔较昨日拉长 ${intervalDelta} 分钟`;
+      }
+      if (intervalDelta !== null && intervalDelta < 0) {
+        return `今日节奏偏密，可尝试放缓下一根`;
+      }
+      return todayEntries.length > 0 ? '觉察每一次点燃的时间与心境' : '今天还未点燃，保持这份轻盈';
+    }
+    return `近 ${periodDays} 日共 ${periodTotals.count} 支 · 尼古丁 ${periodTotals.nicotineMg} mg · ¥${periodTotals.cost.toFixed(1)}`;
+  }, [range, intervalDelta, todayEntries.length, periodDays, periodTotals]);
+
+  const isOverQuota = todayTotals.count > settings.dailyQuota;
+
+  return (
+    <div className="flex flex-col gap-5 pb-4">
+      {/* Header & Segmented Switcher */}
+      <div>
+        <h1 className="font-editorial text-[26px] sm:text-[28px] font-medium tracking-[-0.015em] text-[#1F1E1D]">
+          {range === 'today' ? '今日节律' : '迹 · 觉察趋势'}
+        </h1>
+        <p className="mt-1 text-[13px] text-[#8C867C]">{subtitle}</p>
+
+        <div
+          className="mt-4 grid grid-cols-3 rounded-full bg-[#F2EFE9] p-1 text-[13px]"
+          role="tablist"
+          aria-label="统计周期"
+        >
+          {(
+            [
+              ['today', '今日'],
+              ['7d', '近 7 日'],
+              ['30d', '30 日'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={range === key}
+              onClick={() => {
+                setRange(key);
+                setSelectedDayKey(null);
+              }}
+              className={`whitespace-nowrap rounded-full py-1.5 transition-colors ${
+                range === key
+                  ? 'bg-white font-medium text-[#1F1E1D] shadow-[0_1px_2px_rgba(31,30,29,0.06)]'
+                  : 'text-[#8C867C] hover:text-[#1F1E1D]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {range === 'today' ? (
+        <>
+          {/* HERO EDITORIAL ART TILE — Blush Terracotta (#E3BEB2) matching Concept Sheet 03 */}
+          <div className="flex items-center justify-between gap-4 rounded-[22px] bg-[#E3BEB2] px-5 py-4">
+            <ClaudeSpotArt variant="daily-card" width={116} height={102} />
+            <div className="flex-1 text-right">
+              <div className="font-editorial text-[34px] leading-none font-medium tabular-nums text-[#1F1E1D]">
+                {todayTotals.count}
+                <span className="text-[18px] font-normal text-[#5C5852]"> / {settings.dailyQuota} 支</span>
+              </div>
+              <p className="mt-2.5 text-[12.5px] text-[#3F3A36] tabular-nums">
+                尼古丁 {todayTotals.nicotineMg} mg · ¥{todayTotals.cost.toFixed(1)}
+              </p>
+              <p className="mt-0.5 text-[11.5px] text-[#5C5852] tabular-nums">
+                焦油估算 {todayTotals.tarMg} mg
+              </p>
+            </div>
+          </div>
+
+          {/* Calm Over-Quota Awareness Banner (Muted Sage — Zero Scolding Red!) */}
+          {isOverQuota && (
+            <div className="flex items-center gap-4 rounded-[22px] bg-[#C9D2C4] px-5 py-3.5">
+              <ClaudeSpotArt variant="pause-quota" width={74} height={66} />
+              <div className="min-w-0 flex-1">
+                <p className="font-editorial text-[15px] font-medium text-[#1F1E1D]">柔和停顿提醒</p>
+                <p className="mt-0.5 text-[12px] leading-relaxed text-[#3E4C3B]">
+                  今日已超出柔和配额 {todayTotals.count - settings.dailyQuota} 支。不必苛责，下一根试着先喝口水多停 15 分钟。
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Today Timeline inside Matte Oatmeal (#F1EDE4) Block or Calm Empty Art */}
+          {todayTimeline.length === 0 ? (
+            <div className="flex flex-col items-center rounded-[22px] bg-[#F1EDE4] px-6 py-8 text-center">
+              <ClaudeSpotArt variant="calm-empty" width={128} height={96} />
+              <p className="mt-3 font-editorial text-[17px] font-medium text-[#1F1E1D]">宁静空态</p>
+              <p className="mt-1 text-[12.5px] text-[#5C5852]">今日尚无点燃记录，一切保持从容。</p>
+              <button
+                type="button"
+                onClick={onOpenBackfill}
+                className="mt-4 whitespace-nowrap rounded-full border border-[#D5CEC0] bg-[#FAF9F5] px-4 py-1.5 text-[12.5px] text-[#5C5852] hover:border-[#8C867C] hover:text-[#1F1E1D] transition-colors"
+              >
+                + 补记先前一根
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-[22px] bg-[#F1EDE4] px-5 py-4">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="text-[12px] font-medium tracking-[0.04em] text-[#5C5852]">今日时间轴</span>
+                <span className="text-[11.5px] text-[#8C867C]">轻点标签可修改情境</span>
+              </div>
+
+              <div className="relative space-y-0">
+                {todayTimeline.map(({ entry, intervalFromPrevMin }) => {
+                  const isEditing = editingEntryId === entry.id;
+                  const isConfirmingDel = confirmDeleteId === entry.id;
+
+                  return (
+                    <div key={entry.id} className="relative">
+                      {/* Interval marker aligned dead-center under the terracotta dot column */}
+                      {intervalFromPrevMin !== null && (
+                        <div className="flex items-center gap-3 py-0.5">
+                          <span className="w-[46px] shrink-0" aria-hidden="true" />
+                          <div className="flex h-7 w-3 shrink-0 items-center justify-center">
+                            <span className="h-full w-px bg-[#8C867C]/45" />
+                          </div>
+                          <span className="text-[11.5px] tabular-nums text-[#8C867C]">
+                            +{formatDurationCompact(intervalFromPrevMin * 60000)}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-3 py-1.5">
+                        <span className="w-[46px] shrink-0 text-[14px] font-medium tabular-nums text-[#1F1E1D]">
+                          {formatTimeHHMM(entry.timestamp)}
+                        </span>
+
+                        <div className="relative flex w-3 shrink-0 items-center justify-center">
+                          <span className="z-10 h-2.5 w-2.5 rounded-full bg-[#D97757]" />
+                        </div>
+
+                        <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingEntryId(isEditing ? null : entry.id)}
+                              className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[12.5px] transition-colors ${
+                                entry.tag
+                                  ? 'bg-[#FAF9F5] text-[#1F1E1D] border border-[#E6E1D6]'
+                                  : 'border border-dashed border-[#C7BFB0] text-[#8C867C]'
+                              }`}
+                            >
+                              {entry.tag ?? '+ 情境'}
+                            </button>
+                            {entry.isBackfill && (
+                              <span className="text-[11px] text-[#8C867C]">补记</span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isConfirmingDel) {
+                                onRemoveEntry(entry.id);
+                                setConfirmDeleteId(null);
+                              } else {
+                                setConfirmDeleteId(entry.id);
+                              }
+                            }}
+                            onBlur={() => setConfirmDeleteId(null)}
+                            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-[11px] transition-colors ${
+                              isConfirmingDel
+                                ? 'bg-[#B5453A] text-white'
+                                : 'text-[#8C867C] hover:text-[#B5453A]'
+                            }`}
+                            aria-label="删除此条记录"
+                          >
+                            {isConfirmingDel ? (
+                              <span>确认删除</span>
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isEditing && (
+                        <div className="mb-2 ml-[68px] flex flex-wrap gap-1.5 rounded-[14px] border border-[#E6E1D6] bg-[#FAF9F5] p-2.5">
+                          {allTags.map((t) => (
+                            <button
+                              key={t}
+                              type="button"
+                              onClick={() => {
+                                onUpdateTag(entry.id, entry.tag === t ? undefined : t);
+                                setEditingEntryId(null);
+                              }}
+                              className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] ${
+                                entry.tag === t
+                                  ? 'bg-[#FAF0EB] text-[#C15F3C] border border-[#E8C3B3]'
+                                  : 'bg-[#F2EFE9] text-[#5C5852]'
+                              }`}
+                            >
+                              {t}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {/* 7D / 30D SAGE INSIGHT TILE (#C9D2C4) matching Concept Sheet 03 */}
+          <div className="flex items-center justify-between gap-4 rounded-[22px] bg-[#C9D2C4] px-5 py-4">
+            <ClaudeSpotArt variant="trend-steps" width={116} height={92} />
+            <div className="flex-1 text-right">
+              <div className="font-editorial text-[28px] leading-tight font-medium tabular-nums text-[#1F1E1D]">
+                {periodAvgInterval !== null
+                  ? `均距 ${formatDurationCompact(periodAvgInterval * 60000)}`
+                  : `共 ${periodTotals.count} 支`}
+              </div>
+              <p className="mt-1.5 text-[12.5px] text-[#3E4C3B]">
+                {periodAvgInterval !== null && periodAvgInterval >= settings.targetIntervalMin
+                  ? '节奏从容，达到预期步调'
+                  : '持续觉察，让每次间隔多延展几分钟'}
+              </p>
+            </div>
+          </div>
+
+          {/* Open Editorial Bar Chart directly on #FAF9F5 Parchment (Zero Boxed White Card) */}
+          <div className="px-1 pt-1">
+            <div className="mb-3 flex items-baseline justify-between">
+              <span className="text-[13px] font-medium text-[#1F1E1D]">每日支数走势</span>
+              <span className="text-[12px] text-[#8C867C] tabular-nums">
+                {activeDayBucket
+                  ? `${activeDayBucket.label} · ${activeDayBucket.count} 支 · ¥${activeDayBucket.cost.toFixed(1)}`
+                  : `虚线为柔和配额 ${settings.dailyQuota} 支`}
+              </span>
+            </div>
+
+            <div className="relative h-40 w-full pt-3">
+              {/* Target Quota Dashed Hairline */}
+              <div
+                className="pointer-events-none absolute left-0 right-0 flex items-center border-t border-dashed border-[#C7BFB0]"
+                style={{ bottom: `${(settings.dailyQuota / maxBarVal) * 100}%` }}
+              >
+                <span className="-mt-4 pr-1 text-[10.5px] tabular-nums text-[#8C867C]">
+                  {settings.dailyQuota}
+                </span>
+              </div>
+
+              <div
+                className={`flex h-full items-end ${range === '30d' ? 'gap-[3px]' : 'gap-2.5'} pl-5`}
+              >
+                {buckets.map((b) => {
+                  const pct = Math.max(b.count > 0 ? 6 : 2, (b.count / maxBarVal) * 100);
+                  const over = b.count > settings.dailyQuota;
+                  const isSelected = selectedDayKey === b.dateKey;
+                  return (
+                    <button
+                      key={b.dateKey}
+                      type="button"
+                      onClick={() => setSelectedDayKey(isSelected ? null : b.dateKey)}
+                      className="group flex h-full flex-1 flex-col items-center justify-end focus-visible:outline-none"
+                      title={`${b.label}: ${b.count} 支`}
+                    >
+                      <div
+                        className={`w-full rounded-t-[6px] transition-all ${
+                          over
+                            ? 'bg-[#D97757]'
+                            : isSelected
+                              ? 'bg-[#1F1E1D]'
+                              : b.count > 0
+                                ? 'bg-[#D5CEC0] group-hover:bg-[#B5AFA4]'
+                                : 'bg-[#EBE7DF]'
+                        }`}
+                        style={{ height: `${pct}%` }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* X-axis Labels */}
+            <div className="mt-2 flex items-center justify-between pl-5 text-[11px] tabular-nums text-[#8C867C]">
+              {range === '7d' ? (
+                buckets.map((b) => (
+                  <span key={b.dateKey} className="flex-1 text-center">
+                    {b.weekdayLabel}
+                  </span>
+                ))
+              ) : (
+                <>
+                  <span>{buckets[0]?.label}</span>
+                  <span>{buckets[Math.floor(buckets.length / 2)]?.label}</span>
+                  <span>今日</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Trigger Context Distribution inside Matte Oatmeal (#F1EDE4) Block */}
+          <div className="rounded-[22px] bg-[#F1EDE4] px-5 py-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13px] font-medium text-[#1F1E1D]">触发情境分布</h2>
+              <span className="text-[11.5px] text-[#8C867C] tabular-nums">
+                开销 ¥{periodTotals.cost.toFixed(1)} · 尼古丁 {periodTotals.nicotineMg}mg
+              </span>
+            </div>
+
+            {tagDist.length === 0 ? (
+              <p className="mt-3 text-[12.5px] text-[#8C867C]">
+                记录后随手轻点情境标签，这里会慢慢浮现你最容易点烟的时刻。
+              </p>
+            ) : (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {tagDist.map((item, idx) => (
+                  <span
+                    key={item.tag}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] tabular-nums ${
+                      idx === 0
+                        ? 'bg-[#C9D2C4] font-medium text-[#1F1E1D]'
+                        : idx === 1
+                          ? 'bg-[#E3BEB2]/75 text-[#1F1E1D]'
+                          : 'bg-[#E6E1D6] text-[#5C5852]'
+                    }`}
+                  >
+                    <span>{item.tag}</span>
+                    <span className="text-[11.5px] opacity-80">{item.percentage}%</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
