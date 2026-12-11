@@ -11,6 +11,8 @@ import {
   formatDurationCompact,
   validateBackupPayload,
 } from './analytics';
+import { deriveCustomMattePalette, resolvePalette } from './themeEngine';
+
 import type { SmokeEntry } from '../types/ember';
 
 function makeEntry(overrides: Partial<SmokeEntry> & { id: string; timestamp: number }): SmokeEntry {
@@ -153,5 +155,18 @@ describe('Ember analytics & data integrity', () => {
     expect(after.isFinished).toBe(true);
     expect(after.finalDurationSec).toBe(300);
     expect(after.completedTimestamp).toBe(startMs + 300_000);
+  });
+
+  it('derives balanced matte Day & Night tokens for any arbitrary custom color', () => {
+    // Even garish pure neon cyan/green should map to refined matte editorial HEX tokens
+    const derived = deriveCustomMattePalette('#00FF66');
+    expect(derived.id).toBe('custom');
+    expect(derived.colors.stage).toMatch(/^#[0-9A-F]{6}$/);
+    expect(derived.colors.canvas).toMatch(/^#[0-9A-F]{6}$/);
+    expect(derived.colors.nightStage).toMatch(/^#[0-9A-F]{6}$/);
+    expect(derived.colors.stage).not.toBe('#00FF66');
+
+    const sage = resolvePalette('sage', '#00FF66');
+    expect(sage.colors.stage).toBe('#859A84');
   });
 });

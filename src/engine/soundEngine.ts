@@ -52,6 +52,25 @@ class EmberSoundEngine {
     return buffer;
   }
 
+  /** Ultra-delicate mechanical/paper tick when passing tactile slider detents. */
+  playSliderTick() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(980, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.018);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.022, now + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.022);
+  }
+
   /** Crisp dry paper / cardstock flick (pack tap or ash flick). */
   playAshTap() {
     this.vibrate(12);

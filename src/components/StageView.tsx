@@ -8,6 +8,7 @@ import type {
   ResolvedTheme,
   SmokeEntry,
   StagePhase,
+  ThemePaletteDefinition,
 } from '../types/ember';
 import {
   DEFAULT_CONTEXT_TAGS,
@@ -67,6 +68,7 @@ interface StageViewProps {
   todayEntries: SmokeEntry[];
   settings: EmberSettings;
   resolvedTheme: ResolvedTheme;
+  activePalette: ThemePaletteDefinition;
   onLogComplete: (params: { durationSec: number; mode: BurnMode; timestamp?: number }) => SmokeEntry;
   onUpdateTag: (id: string, tag: string | undefined) => void;
   onUndoEntry: (id: string) => void;
@@ -80,6 +82,7 @@ export function StageView({
   todayEntries,
   settings,
   resolvedTheme,
+  activePalette,
   onLogComplete,
   onUpdateTag,
   onUndoEntry,
@@ -108,9 +111,19 @@ export function StageView({
   const isChargingRef = useRef(false);
   const burnCompletedRef = useRef(false);
 
+  const stageBgColor =
+    resolvedTheme === 'dark' ? activePalette.colors.nightStage : activePalette.colors.stage;
+  const oatmealBgColor =
+    resolvedTheme === 'dark' ? activePalette.colors.nightOatmeal : activePalette.colors.oatmeal;
+  const blushBgColor =
+    resolvedTheme === 'dark' ? activePalette.colors.nightBlush : activePalette.colors.blush;
+
   const engineRef = useRef<BurnCanvasState>({
     phase: 'idle',
     theme: resolvedTheme,
+    stageBg: stageBgColor,
+    oatmealBg: oatmealBgColor,
+    blushBg: blushBgColor,
     chargeProgress: 0,
     burnProgress: 0,
     puffEnergy: 0,
@@ -146,8 +159,11 @@ export function StageView({
   useEffect(() => {
     engineRef.current.phase = phase;
     engineRef.current.theme = resolvedTheme;
+    engineRef.current.stageBg = stageBgColor;
+    engineRef.current.oatmealBg = oatmealBgColor;
+    engineRef.current.blushBg = blushBgColor;
     engineRef.current.reducedMotion = prefersReducedMotion || settings.reducedBoil;
-  }, [phase, resolvedTheme, prefersReducedMotion, settings.reducedBoil]);
+  }, [phase, resolvedTheme, stageBgColor, oatmealBgColor, blushBgColor, prefersReducedMotion, settings.reducedBoil]);
 
   // Update browser tab title during live burn so switching tabs still shows live count
   useEffect(() => {
@@ -275,7 +291,7 @@ export function StageView({
     setBurnElapsedSec(0);
     lastAutoAshMarkRef.current = 0;
 
-    const targetDurationSec = burnMode === 'ritual' ? RITUAL_DURATION_SEC : settings.liveDurationMin * 60;
+    const targetDurationSec = burnMode === 'ritual' ? RITUAL_DURATION_SEC : settings.liveDurationSec;
     const session: ActiveBurnSession = {
       startedAtMs: Date.now(),
       mode: burnMode,
@@ -283,7 +299,6 @@ export function StageView({
       puffBoostProgress: 0,
     };
     activeSessionRef.current = session;
-    // Persist live sessions (and ritual sessions) so backgrounding or tab reload never loses timing
     savePersistedSession(session);
 
     const eng = engineRef.current;
@@ -295,7 +310,7 @@ export function StageView({
     eng.puffWaves = [{ age: 0, strength: 1 }];
     soundEngine.playIgniteSpark();
     setPhase('burning');
-  }, [burnMode, settings.liveDurationMin]);
+  }, [burnMode, settings.liveDurationSec]);
 
   const triggerPuff = useCallback(() => {
     if (engineRef.current.phase !== 'burning') return;

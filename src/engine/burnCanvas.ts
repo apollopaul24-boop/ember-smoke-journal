@@ -31,6 +31,9 @@ export interface PuffWave {
 export interface BurnCanvasState {
   phase: StagePhase;
   theme: ResolvedTheme;
+  stageBg: string;
+  oatmealBg: string;
+  blushBg: string;
   chargeProgress: number;
   burnProgress: number;
   puffEnergy: number;
@@ -185,7 +188,7 @@ function drawIdleStage(
   boilFrame: number
 ): void {
   const isDark = state.theme === 'dark';
-  ctx.fillStyle = isDark ? '#9F5740' : '#D88469';
+  ctx.fillStyle = state.stageBg || (isDark ? '#9F5740' : '#D88469');
   ctx.fillRect(0, 0, w, h);
 
   const charge = state.chargeProgress;
@@ -293,7 +296,7 @@ function drawBurningStage(
   boilFrame: number
 ): void {
   const isDark = state.theme === 'dark';
-  ctx.fillStyle = isDark ? '#1E1D1A' : '#F1EDE4';
+  ctx.fillStyle = state.oatmealBg || (isDark ? '#1E1D1A' : '#F1EDE4');
   ctx.fillRect(0, 0, w, h);
 
   const t = state.timeSec;
@@ -506,7 +509,7 @@ function drawRestingStage(
   boilFrame: number
 ): void {
   const isDark = state.theme === 'dark';
-  ctx.fillStyle = isDark ? '#3A2C27' : '#E3BEB2';
+  ctx.fillStyle = state.blushBg || (isDark ? '#3A2C27' : '#E3BEB2');
   ctx.fillRect(0, 0, w, h);
 
   const cx = w * 0.5;

@@ -21,18 +21,21 @@ interface ClaudeSpotArtProps {
   width?: number;
   height?: number;
   theme?: ResolvedTheme;
+  accentColor?: string;
   className?: string;
 }
 
 /**
  * Renders genuine borderless Matisse paper-cut + multi-bristle dry-brush ink
- * editorial spot illustrations on Canvas 2D — tuned for both Day Parchment & Night Obsidian.
+ * editorial spot illustrations on Canvas 2D — tuned for both Day Parchment & Night Obsidian
+ * and dynamically harmonized with the active theme palette.
  */
 export function ClaudeSpotArt({
   variant,
   width = 128,
   height = 112,
   theme = 'light',
+  accentColor = '#D97757',
   className = '',
 }: ClaudeSpotArtProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -49,7 +52,7 @@ export function ClaudeSpotArt({
     const isDark = theme === 'dark';
     const ink = isDark ? '#F0ECE3' : '#141413';
     const paper = isDark ? '#F2EEE6' : '#FAF9F5';
-    const cardInk = '#141413'; // strokes drawn directly on the off-white paper slip stay charcoal
+    const cardInk = '#141413';
 
     ctx.save();
     ctx.scale(dpr, dpr);
@@ -95,7 +98,7 @@ export function ClaudeSpotArt({
           [22, -3],
           [6, -2],
         ],
-        '#D97757'
+        accentColor
       );
       drawDryBrushStroke(ctx, sampleCubic([-18, 10], [-4, 9], [8, 11], [18, 9], 14), {
         width: 3.2,
@@ -166,13 +169,13 @@ export function ClaudeSpotArt({
       drawDryBrushStroke(ctx, sampleCubic([-54, 24], [-12, 22], [22, 0], [46, -34], 28), {
         width: 5.2,
         seed: 31,
-        color: isDark ? '#D97757' : '#141413',
+        color: isDark ? accentColor : '#141413',
         bristles: 6,
       });
-      drawInkTick(ctx, 30, -36, 48, -36, 4.6, 32, 0.94, isDark ? '#D97757' : '#141413');
-      drawInkTick(ctx, 48, -36, 46, -18, 4.6, 33, 0.94, isDark ? '#D97757' : '#141413');
+      drawInkTick(ctx, 30, -36, 48, -36, 4.6, 32, 0.94, isDark ? accentColor : '#141413');
+      drawInkTick(ctx, 48, -36, 46, -18, 4.6, 33, 0.94, isDark ? accentColor : '#141413');
     } else if (variant === 'settings-dial') {
-      drawOrganicPebble(ctx, -6, 2, 46, 42, -0.22, '#D97757', 41);
+      drawOrganicPebble(ctx, -6, 2, 46, 42, -0.22, accentColor, 41);
       drawPaperCutPoly(
         ctx,
         [
@@ -249,7 +252,7 @@ export function ClaudeSpotArt({
         bristles: 5,
       });
     } else {
-      drawOrganicPebble(ctx, 0, 2, 42, 32, -0.18, '#D97757', 61);
+      drawOrganicPebble(ctx, 0, 2, 42, 32, -0.18, accentColor, 61);
       drawDryBrushStroke(ctx, sampleCubic([-44, 8], [-12, 20], [18, 8], [46, -12], 26), {
         width: 5.2,
         seed: 62,
@@ -259,7 +262,7 @@ export function ClaudeSpotArt({
     }
 
     ctx.restore();
-  }, [variant, width, height, theme]);
+  }, [variant, width, height, theme, accentColor]);
 
   return (
     <canvas
@@ -322,10 +325,12 @@ function drawSilkyMicroBrush(
 export function EmberLogoMark({
   size = 34,
   theme = 'light',
+  sealColor = '#D88469',
   className = '',
 }: {
   size?: number;
   theme?: ResolvedTheme;
+  sealColor?: string;
   className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -346,15 +351,12 @@ export function EmberLogoMark({
     ctx.scale((size * dpr) / 200, (size * dpr) / 200);
     ctx.clearRect(0, 0, 200, 200);
 
-    // Optical framing: tighten bounding box and anchor the terracotta seal cleanly so its
-    // visual center of gravity sits right on the cap-height midline of "Ember" while the
-    // rising smoke wisp delicately extends upward above the cap-line.
     ctx.translate(98, 96);
     ctx.scale(1.12, 1.12);
     ctx.translate(-100, -100);
 
-    // 1. Organic matte dusty terracotta pebble seal
-    drawOrganicPebble(ctx, 100, 121, 66, 61, -0.16, '#D88469', 41);
+    // 1. Organic matte theme-synced pebble seal
+    drawOrganicPebble(ctx, 100, 121, 66, 61, -0.16, sealColor, 41);
 
     // 2. Diagonal borderless hand-cut white cigarette stub + warm yellow cork filter + ember notch
     ctx.save();
@@ -397,7 +399,7 @@ export function EmberLogoMark({
     drawSilkyMicroBrush(ctx, t2, 6.5, inkColor, 0.2, 0.25, 0.86);
 
     ctx.restore();
-  }, [size, theme]);
+  }, [size, theme, sealColor]);
 
   return (
     <canvas
@@ -410,17 +412,16 @@ export function EmberLogoMark({
 }
 
 /**
- * Optically calibrated brand lockup (L4 Terracotta Seal + Newsreader "Ember").
- * Aligns the visual center of mass of the terracotta seal dead-center with the cap-height
- * of "Ember" (accounting for the empty descender space under "Ember" and circular optical
- * overshoot) while the rising dry-brush smoke floats gracefully above the cap line.
+ * Optically calibrated brand lockup (L4 Theme Seal + Newsreader "Ember").
  */
 export function EmberBrandLockup({
   size = 'mobile',
   theme = 'light',
+  sealColor = '#D88469',
 }: {
   size?: 'mobile' | 'desktop';
   theme?: ResolvedTheme;
+  sealColor?: string;
 }) {
   const isDesktop = size === 'desktop';
   return (
@@ -428,6 +429,7 @@ export function EmberBrandLockup({
       <EmberLogoMark
         size={isDesktop ? 36 : 33}
         theme={theme}
+        sealColor={sealColor}
         className={isDesktop ? '-translate-y-[5.5px]' : '-translate-y-[4.5px]'}
       />
       <span

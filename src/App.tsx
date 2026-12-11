@@ -2,17 +2,20 @@ import { useEffect, useMemo, useState } from 'react';
 import { AppShell } from './components/AppShell';
 import { BackfillModal } from './components/BackfillModal';
 import { PackView } from './components/PackView';
+import { PreferencesDrawer } from './components/PreferencesDrawer';
 import { RhythmView } from './components/RhythmView';
 import { StageView } from './components/StageView';
 import { soundEngine } from './engine/soundEngine';
 import { useEmberStore } from './store/emberStore';
 import type { NavTab, ResolvedTheme } from './types/ember';
 import { getEntriesForDateKey, toLocalDateKey } from './utils/analytics';
+import { applyPaletteToDocument, resolvePalette } from './utils/themeEngine';
 
 export function App() {
   const store = useEmberStore();
   const [activeTab, setActiveTab] = useState<NavTab>('stage');
   const [backfillOpen, setBackfillOpen] = useState(false);
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [systemDark, setSystemDark] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -30,13 +33,17 @@ export function App() {
   const resolvedTheme: ResolvedTheme =
     store.settings.theme === 'system' ? (systemDark ? 'dark' : 'light') : store.settings.theme;
 
+  const activePalette = useMemo(
+    () => resolvePalette(store.settings.paletteId, store.settings.customHex),
+    [store.settings.paletteId, store.settings.customHex]
+  );
+
+  const activeAccent =
+    resolvedTheme === 'dark' ? activePalette.colors.nightAccent : activePalette.colors.accent;
+
   useEffect(() => {
-    document.documentElement.dataset.theme = resolvedTheme;
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', resolvedTheme === 'dark' ? '#141413' : '#FAF9F5');
-    }
-  }, [resolvedTheme]);
+    applyPaletteToDocument(activePalette, resolvedTheme);
+  }, [activePalette, resolvedTheme]);
 
   useEffect(() => {
     soundEngine.setEnabled(store.settings.soundEnabled);
@@ -55,20 +62,17 @@ export function App() {
     if (next) soundEngine.playAshTap();
   };
 
-  const handleToggleTheme = () => {
-    const next = resolvedTheme === 'dark' ? 'light' : 'dark';
-    store.updateSettings({ theme: next });
-  };
-
   return (
     <AppShell
       activeTab={activeTab}
       onChangeTab={setActiveTab}
-      soundEnabled={store.settings.soundEnabled}
-      onToggleSound={handleToggleSound}
+      settings={store.settings}
       resolvedTheme={resolvedTheme}
-      onToggleTheme={handleToggleTheme}
+      activePalette={activePalette}
+      onUpdateSettings={store.updateSettings}
+      onToggleSound={handleToggleSound}
       onOpenBackfill={() => setBackfillOpen(true)}
+      onOpenPreferences={() => setPreferencesOpen(true)}
       todayEntries={todayEntries}
       dailyQuota={store.settings.dailyQuota}
     >
@@ -78,6 +82,7 @@ export function App() {
           todayEntries={todayEntries}
           settings={store.settings}
           resolvedTheme={resolvedTheme}
+          activePalette={activePalette}
           onLogComplete={({ durationSec, mode, timestamp }) =>
             store.addEntry({ durationSec, mode, timestamp })
           }
@@ -95,6 +100,7 @@ export function App() {
           todayEntries={todayEntries}
           settings={store.settings}
           resolvedTheme={resolvedTheme}
+          accentColor={activeAccent}
           onUpdateTag={store.updateEntryTag}
           onRemoveEntry={store.removeEntry}
           onOpenBackfill={() => setBackfillOpen(true)}
@@ -107,14 +113,11 @@ export function App() {
           activePack={store.activePack}
           settings={store.settings}
           resolvedTheme={resolvedTheme}
-          entriesCount={store.entries.length}
+          accentColor={activeAccent}
           onUpdateSettings={store.updateSettings}
           onSavePack={store.savePack}
           onOpenBackfill={() => setBackfillOpen(true)}
-          onExportJson={store.exportBackupJson}
-          onImportJson={store.importBackupJson}
-          onLoadSampleData={store.loadSampleData}
-          onClearAllEntries={store.clearAllEntries}
+          onOpenPreferences={() => setPreferencesOpen(true)}
         />
       )}
 
@@ -131,6 +134,19 @@ export function App() {
             isBackfill: true,
           });
         }}
+      />
+
+      <PreferencesDrawer
+        open={preferencesOpen}
+        settings={store.settings}
+        activePalette={activePalette}
+        entriesCount={store.entries.length}
+        onClose={() => setPreferencesOpen(false)}
+        onUpdateSettings={store.updateSettings}
+        onExportJson={store.exportBackupJson}
+        onImportJson={store.importBackupJson}
+        onLoadSampleData={store.loadSampleData}
+        onClearAllEntries={store.clearAllEntries}
       />
     </AppShell>
   );

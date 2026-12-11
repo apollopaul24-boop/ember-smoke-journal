@@ -43,12 +43,14 @@ export const DEFAULT_SETTINGS: EmberSettings = {
   dailyQuota: 8,
   targetIntervalMin: 90,
   defaultMode: 'ritual',
-  liveDurationMin: 5,
+  liveDurationSec: 300,
   soundEnabled: true,
   activePackId: DEFAULT_PACKS[0].id,
   customTags: [],
   reducedBoil: false,
   theme: 'light',
+  paletteId: 'terracotta',
+  customHex: '#6B9489',
 };
 
 interface PersistedState {
@@ -65,9 +67,16 @@ function loadInitialState(): PersistedState {
     }
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
     const packs = Array.isArray(parsed.packs) && parsed.packs.length > 0 ? parsed.packs : DEFAULT_PACKS;
+    const legacySec =
+      typeof parsed.settings?.liveDurationSec === 'number' && parsed.settings.liveDurationSec >= 60
+        ? Math.round(parsed.settings.liveDurationSec)
+        : typeof parsed.settings?.liveDurationMin === 'number'
+          ? Math.round(parsed.settings.liveDurationMin * 60)
+          : DEFAULT_SETTINGS.liveDurationSec;
     const settings: EmberSettings = {
       ...DEFAULT_SETTINGS,
       ...(parsed.settings ?? {}),
+      liveDurationSec: Math.max(60, Math.min(600, legacySec)),
       activePackId:
         parsed.settings?.activePackId && packs.some((p) => p.id === parsed.settings?.activePackId)
           ? parsed.settings.activePackId

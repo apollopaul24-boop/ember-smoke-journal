@@ -1,17 +1,28 @@
-import type { ReactNode } from 'react';
-import { Moon, Sun, Volume2, VolumeX } from 'lucide-react';
-import type { NavTab, ResolvedTheme, SmokeEntry } from '../types/ember';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Moon, SlidersHorizontal, Sun, Volume2, VolumeX } from 'lucide-react';
+import type {
+  EmberSettings,
+  NavTab,
+  ResolvedTheme,
+  SmokeEntry,
+  ThemePaletteDefinition,
+} from '../types/ember';
 import { formatTimeHHMM } from '../utils/analytics';
+import { CURATED_PALETTES } from '../utils/themeEngine';
+import { soundEngine } from '../engine/soundEngine';
 import { EmberBrandLockup } from './ClaudeArt';
 
 interface AppShellProps {
   activeTab: NavTab;
   onChangeTab: (tab: NavTab) => void;
-  soundEnabled: boolean;
-  onToggleSound: () => void;
+  settings: EmberSettings;
   resolvedTheme: ResolvedTheme;
-  onToggleTheme: () => void;
+  activePalette: ThemePaletteDefinition;
+  onUpdateSettings: (patch: Partial<EmberSettings>) => void;
+  onToggleSound: () => void;
   onOpenBackfill: () => void;
+  onOpenPreferences: () => void;
   todayEntries: SmokeEntry[];
   dailyQuota: number;
   children: ReactNode;
@@ -26,16 +37,175 @@ const NAV_ITEMS: Array<{ key: NavTab; cn: string; en: string }> = [
 export function AppShell({
   activeTab,
   onChangeTab,
-  soundEnabled,
-  onToggleSound,
+  settings,
   resolvedTheme,
-  onToggleTheme,
+  activePalette,
+  onUpdateSettings,
+  onToggleSound,
   onOpenBackfill,
+  onOpenPreferences,
   todayEntries,
   dailyQuota,
   children,
 }: AppShellProps) {
   const isDark = resolvedTheme === 'dark';
+  const sealColor = isDark ? activePalette.colors.nightStage : activePalette.colors.stage;
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const mobilePopRef = useRef<HTMLDivElement | null>(null);
+  const desktopPopRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!popoverOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const inMobile = mobilePopRef.current?.contains(target);
+      const inDesktop = desktopPopRef.current?.contains(target);
+      if (!inMobile && !inDesktop) {
+        setPopoverOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [popoverOpen]);
+
+  const renderQuickPopover = (align: 'right' | 'left') => (
+    <AnimatePresence>
+      {popoverOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: -6, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -4, scale: 0.97 }}
+          transition={{ duration: 0.16 }}
+          className={`absolute top-11 z-40 w-[212px] rounded-[18px] border border-[var(--paper-hairline)] bg-[var(--paper-surface)] p-3.5 shadow-[0_14px_32px_-8px_rgba(0,0,0,0.18)] ${
+            align === 'right' ? 'right-0' : 'left-0'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-medium text-[var(--ink-muted)]">
+            <span>外观与主题</span>
+            <span>{activePalette.name}</span>
+          </div>
+
+          {/* Day / Night 1-tap toggle */}
+          <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-full bg-[var(--paper-recessed)] p-1 text-[12px]">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playSliderTick();
+                onUpdateSettings({ theme: 'light' });
+              }}
+              className={`flex items-center justify-center gap-1 rounded-full py-1 transition-colors ${
+                !isDark
+                  ? 'bg-[var(--paper-surface)] font-medium text-[var(--ink-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              <Sun className="h-3.5 w-3.5" />
+              <span>日间</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playSliderTick();
+                onUpdateSettings({ theme: 'dark' });
+              }}
+              className={`flex items-center justify-center gap-1 rounded-full py-1 transition-colors ${
+                isDark
+                  ? 'bg-[var(--paper-surface)] font-medium text-[var(--ink-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.2)]'
+                  : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              <Moon className="h-3.5 w-3.5" />
+              <span>夜间</span>
+            </button>
+          </div>
+
+          {/* Curated Palette Pebbles + Custom Button */}
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              {CURATED_PALETTES.map((p) => {
+                const active = settings.paletteId === p.id;
+                const dotColor = isDark ? p.colors.nightStage : p.colors.stage;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playSliderTick();
+                      onUpdateSettings({ paletteId: p.id });
+                    }}
+                    title={`${p.name} · ${p.enName}`}
+                    aria-label={`切换到${p.name}主题`}
+                    className="h-6 w-6 rounded-full transition-transform hover:scale-110"
+                    style={{
+                      backgroundColor: dotColor,
+                      boxShadow: active
+                        ? '0 0 0 2px var(--paper-surface), 0 0 0 4px var(--ink-primary)'
+                        : 'inset 0 0 0 1px rgba(0,0,0,0.12)',
+                    }}
+                  />
+                );
+              })}
+
+              {/* Custom color quick jump */}
+              <button
+                type="button"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  onOpenPreferences();
+                }}
+                title="自由取色"
+                aria-label="前往自由取色"
+                className="flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-[var(--paper-strong)] text-[12px] text-[var(--ink-muted)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] transition-colors"
+                style={
+                  settings.paletteId === 'custom'
+                    ? {
+                        backgroundColor: sealColor,
+                        borderStyle: 'solid',
+                        color: '#FAF9F5',
+                        boxShadow: '0 0 0 2px var(--paper-surface), 0 0 0 4px var(--ink-primary)',
+                      }
+                    : undefined
+                }
+              >
+                +
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onToggleSound}
+              className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--paper-recessed)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              title={settings.soundEnabled ? '关闭微拟音' : '开启微拟音'}
+              aria-label={settings.soundEnabled ? '关闭微拟音' : '开启微拟音'}
+            >
+              {settings.soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+
+          <div className="mt-3 border-t border-[var(--paper-hairline)] pt-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setPopoverOpen(false);
+                onOpenPreferences();
+              }}
+              className="flex w-full items-center justify-between text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+            >
+              <span>全部偏好设置</span>
+              <span aria-hidden="true">→</span>
+            </button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 
   return (
     <div className="min-h-dvh w-full bg-[var(--paper-canvas)] text-[var(--ink-primary)] transition-colors duration-200 lg:flex">
@@ -48,28 +218,26 @@ export function AppShell({
             className="flex items-center"
             aria-label="Ember 首页"
           >
-            <EmberBrandLockup size="desktop" theme={resolvedTheme} />
+            <EmberBrandLockup size="desktop" theme={resolvedTheme} sealColor={sealColor} />
           </button>
 
-          <div className="flex items-center gap-1">
+          <div ref={desktopPopRef} className="relative flex items-center gap-1">
             <button
               type="button"
-              onClick={onToggleTheme}
+              onClick={() => setPopoverOpen((o) => !o)}
               className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
-              title={isDark ? '切换日间羊皮纸模式' : '切换深夜黑曜石模式'}
-              aria-label={isDark ? '切换日间模式' : '切换夜间模式'}
+              title="外观与主题"
+              aria-label="打开外观与主题浮层"
             >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              <span className="relative flex items-center justify-center">
+                {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                <span
+                  className="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full border border-[var(--paper-sidebar)]"
+                  style={{ backgroundColor: sealColor }}
+                />
+              </span>
             </button>
-            <button
-              type="button"
-              onClick={onToggleSound}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
-              title={soundEnabled ? '关闭微拟音' : '开启微拟音'}
-              aria-label={soundEnabled ? '关闭微拟音' : '开启微拟音'}
-            >
-              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-            </button>
+            {renderQuickPopover('left')}
           </div>
         </div>
 
@@ -112,33 +280,48 @@ export function AppShell({
           </button>
         </div>
 
-        {/* Live Today's Log Feed in Sidebar */}
-        <div className="mt-auto border-t border-[var(--paper-hairline)] pt-5">
-          <div className="flex items-center justify-between text-[12px] text-[var(--ink-muted)]">
-            <span className="font-medium text-[var(--ink-secondary)]">今日记录</span>
-            <span className="tabular-nums">
-              {todayEntries.length} / {dailyQuota}
-            </span>
+        {/* Live Today's Log Feed + Claude.ai-Style Bottom Preferences Anchor */}
+        <div className="mt-auto space-y-4 border-t border-[var(--paper-hairline)] pt-5">
+          <div>
+            <div className="flex items-center justify-between text-[12px] text-[var(--ink-muted)]">
+              <span className="font-medium text-[var(--ink-secondary)]">今日记录</span>
+              <span className="tabular-nums">
+                {todayEntries.length} / {dailyQuota}
+              </span>
+            </div>
+
+            {todayEntries.length === 0 ? (
+              <p className="mt-2.5 text-[12px] text-[var(--ink-muted)]">今日尚未点燃</p>
+            ) : (
+              <ul className="mt-2.5 max-h-36 space-y-2 overflow-y-auto pr-1 text-[12.5px]">
+                {[...todayEntries].reverse().slice(0, 5).map((entry) => (
+                  <li key={entry.id} className="flex items-center justify-between gap-2 text-[var(--ink-secondary)]">
+                    <span className="tabular-nums text-[var(--ink-muted)]">{formatTimeHHMM(entry.timestamp)}</span>
+                    <span className="truncate text-[var(--ink-primary)]">{entry.tag ?? '未标注'}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          {todayEntries.length === 0 ? (
-            <p className="mt-3 text-[12px] text-[var(--ink-muted)]">今日尚未点燃</p>
-          ) : (
-            <ul className="mt-3 max-h-44 space-y-2 overflow-y-auto pr-1 text-[12.5px]">
-              {[...todayEntries].reverse().slice(0, 6).map((entry) => (
-                <li key={entry.id} className="flex items-center justify-between gap-2 text-[var(--ink-secondary)]">
-                  <span className="tabular-nums text-[var(--ink-muted)]">{formatTimeHHMM(entry.timestamp)}</span>
-                  <span className="truncate text-[var(--ink-primary)]">{entry.tag ?? '未标注'}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <div className="border-t border-[var(--paper-hairline)] pt-3">
+            <button
+              type="button"
+              onClick={onOpenPreferences}
+              className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-[13.5px] text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
+            >
+              <SlidersHorizontal className="h-4 w-4 text-[var(--ink-muted)]" />
+              <span className="whitespace-nowrap">
+                偏好设置 · <span className="font-editorial text-[14.5px]">Preferences</span>
+              </span>
+            </button>
+          </div>
         </div>
       </aside>
 
       {/* MAIN WORKSPACE */}
       <div className="flex min-h-dvh flex-1 flex-col">
-        {/* MOBILE TOP BAR (< 1024px) */}
+        {/* MOBILE TOP BAR (< 1024px) — Exactly 3 quiet controls on right: Appearance Orb + Backfill + Fine Sliders Settings */}
         <header className="pt-safe sticky top-0 z-20 bg-[var(--paper-canvas)]/95 backdrop-blur-xs transition-colors duration-200 lg:hidden">
           <div className="mx-auto flex max-w-[440px] items-center justify-between px-5 py-3">
             <button
@@ -147,28 +330,26 @@ export function AppShell({
               className="flex items-center"
               aria-label="Ember 首页"
             >
-              <EmberBrandLockup size="mobile" theme={resolvedTheme} />
+              <EmberBrandLockup size="mobile" theme={resolvedTheme} sealColor={sealColor} />
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div ref={mobilePopRef} className="relative flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={onToggleTheme}
+                onClick={() => setPopoverOpen((o) => !o)}
                 className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
-                title={isDark ? '切换日间模式' : '切换夜间模式'}
-                aria-label={isDark ? '切换日间模式' : '切换夜间模式'}
+                title="外观与主题"
+                aria-label="打开外观与主题浮层"
               >
-                {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                <span className="relative flex items-center justify-center">
+                  {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                  <span
+                    className="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full border border-[var(--paper-canvas)]"
+                    style={{ backgroundColor: sealColor }}
+                  />
+                </span>
               </button>
-              <button
-                type="button"
-                onClick={onToggleSound}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
-                title={soundEnabled ? '关闭微拟音' : '开启微拟音'}
-                aria-label={soundEnabled ? '关闭微拟音' : '开启微拟音'}
-              >
-                {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-              </button>
+
               <button
                 type="button"
                 onClick={onOpenBackfill}
@@ -176,6 +357,21 @@ export function AppShell({
               >
                 + 补记
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  onOpenPreferences();
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
+                title="偏好设置"
+                aria-label="打开偏好设置"
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </button>
+
+              {renderQuickPopover('right')}
             </div>
           </div>
         </header>
@@ -185,7 +381,7 @@ export function AppShell({
           {children}
         </main>
 
-        {/* MOBILE BOTTOM NAVIGATION (< 1024px) — Bilingual Editorial Serif */}
+        {/* MOBILE BOTTOM NAVIGATION (< 1024px) */}
         <nav
           className="pb-safe fixed bottom-0 left-0 right-0 z-20 border-t border-[var(--paper-hairline)] bg-[var(--paper-canvas)]/95 backdrop-blur-xs transition-colors duration-200 lg:hidden"
           aria-label="底部导航"

@@ -3,6 +3,64 @@ export type NavTab = 'stage' | 'rhythm' | 'pack';
 export type StagePhase = 'idle' | 'charging' | 'burning' | 'resting';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
+export type ThemePaletteId = 'terracotta' | 'sage' | 'slate' | 'custom';
+
+export interface ThemePaletteColors {
+  // Daylight tokens
+  canvas: string;
+  surface: string;
+  sidebar: string;
+  oatmeal: string;
+  recessed: string;
+  hover: string;
+  hairline: string;
+  strong: string;
+  navActive: string;
+  inkPrimary: string;
+  inkSecondary: string;
+  inkMuted: string;
+  inkFaint: string;
+  stage: string;
+  accent: string;
+  accentHover: string;
+  accentDeep: string;
+  tint: string;
+  border: string;
+  blush: string;
+  blushInk: string;
+  companion: string;
+  companionHover: string;
+  companionInk: string;
+  // Night tokens
+  nightCanvas: string;
+  nightSurface: string;
+  nightSidebar: string;
+  nightOatmeal: string;
+  nightRecessed: string;
+  nightHover: string;
+  nightHairline: string;
+  nightStrong: string;
+  nightNavActive: string;
+  nightStage: string;
+  nightAccent: string;
+  nightAccentHover: string;
+  nightAccentDeep: string;
+  nightTint: string;
+  nightBorder: string;
+  nightBlush: string;
+  nightBlushInk: string;
+  nightCompanion: string;
+  nightCompanionHover: string;
+  nightCompanionInk: string;
+}
+
+export interface ThemePaletteDefinition {
+  id: ThemePaletteId;
+  name: string;
+  enName: string;
+  tagline: string;
+  colors: ThemePaletteColors;
+}
 
 export interface ActiveBurnSession {
   startedAtMs: number;
@@ -38,12 +96,15 @@ export interface EmberSettings {
   dailyQuota: number;
   targetIntervalMin: number;
   defaultMode: BurnMode;
-  liveDurationMin: number;
+  liveDurationSec: number; // second-accurate live burn duration (60..600)
+  liveDurationMin?: number; // legacy compatibility field
   soundEnabled: boolean;
   activePackId: string;
   customTags: string[];
   reducedBoil: boolean;
   theme: ThemePreference;
+  paletteId: ThemePaletteId;
+  customHex: string;
 }
 
 export interface EmberBackupPayload {
@@ -60,7 +121,7 @@ export interface TimelineItem {
 }
 
 export interface DayBucket {
-  dateKey: string; // YYYY-MM-DD
+  dateKey: string;
   label: string;
   weekdayLabel: string;
   count: number;

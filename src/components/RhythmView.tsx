@@ -22,6 +22,7 @@ interface RhythmViewProps {
   todayEntries: SmokeEntry[];
   settings: EmberSettings;
   resolvedTheme: ResolvedTheme;
+  accentColor: string;
   onUpdateTag: (id: string, tag: string | undefined) => void;
   onRemoveEntry: (id: string) => void;
   onOpenBackfill: () => void;
@@ -32,6 +33,7 @@ export function RhythmView({
   todayEntries,
   settings,
   resolvedTheme,
+  accentColor,
   onUpdateTag,
   onRemoveEntry,
   onOpenBackfill,
@@ -134,7 +136,7 @@ export function RhythmView({
       {range === 'today' ? (
         <>
           <div className="flex items-center justify-between gap-4 rounded-[22px] bg-[var(--clay-blush)] px-5 py-4">
-            <ClaudeSpotArt variant="daily-card" width={116} height={102} theme={resolvedTheme} />
+            <ClaudeSpotArt variant="daily-card" width={116} height={102} theme={resolvedTheme} accentColor={accentColor} />
             <div className="flex-1 text-right">
               <div className="font-editorial text-[34px] leading-none font-medium tabular-nums text-[var(--ink-primary)]">
                 {todayTotals.count}
@@ -154,7 +156,7 @@ export function RhythmView({
 
           {isOverQuota && (
             <div className="flex items-center gap-4 rounded-[22px] bg-[var(--earth-sage)] px-5 py-3.5">
-              <ClaudeSpotArt variant="pause-quota" width={74} height={66} theme={resolvedTheme} />
+              <ClaudeSpotArt variant="pause-quota" width={74} height={66} theme={resolvedTheme} accentColor={accentColor} />
               <div className="min-w-0 flex-1">
                 <p className="font-editorial text-[15px] font-medium text-[var(--ink-primary)]">柔和停顿提醒</p>
                 <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--earth-sage-ink)]">
@@ -166,7 +168,7 @@ export function RhythmView({
 
           {todayTimeline.length === 0 ? (
             <div className="flex flex-col items-center rounded-[22px] bg-[var(--paper-oatmeal)] px-6 py-8 text-center">
-              <ClaudeSpotArt variant="calm-empty" width={128} height={96} theme={resolvedTheme} />
+              <ClaudeSpotArt variant="calm-empty" width={128} height={96} theme={resolvedTheme} accentColor={accentColor} />
               <p className="mt-3 font-editorial text-[17px] font-medium text-[var(--ink-primary)]">宁静空态</p>
               <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">今日尚无点燃记录，一切保持从容。</p>
               <button
@@ -290,7 +292,7 @@ export function RhythmView({
       ) : (
         <>
           <div className="flex items-center justify-between gap-4 rounded-[22px] bg-[var(--earth-sage)] px-5 py-4">
-            <ClaudeSpotArt variant="trend-steps" width={116} height={92} theme={resolvedTheme} />
+            <ClaudeSpotArt variant="trend-steps" width={116} height={92} theme={resolvedTheme} accentColor={accentColor} />
             <div className="flex-1 text-right">
               <div className="font-editorial text-[28px] leading-tight font-medium tabular-nums text-[var(--ink-primary)]">
                 {periodAvgInterval !== null
