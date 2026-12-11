@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Moon, Sun, Volume2, VolumeX } from 'lucide-react';
 import type { NavTab, ResolvedTheme, SmokeEntry } from '../types/ember';
 import { formatTimeHHMM } from '../utils/analytics';
-import { EmberLogoMark } from './ClaudeArt';
+import { EmberBrandLockup } from './ClaudeArt';
 
 interface AppShellProps {
   activeTab: NavTab;
@@ -45,10 +45,10 @@ export function AppShell({
           <button
             type="button"
             onClick={() => onChangeTab('stage')}
-            className="flex items-center gap-2 font-editorial text-[24px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]"
+            className="flex items-center"
+            aria-label="Ember 首页"
           >
-            <EmberLogoMark size={32} theme={resolvedTheme} />
-            <span>Ember</span>
+            <EmberBrandLockup size="desktop" theme={resolvedTheme} />
           </button>
 
           <div className="flex items-center gap-1">
@@ -144,10 +144,10 @@ export function AppShell({
             <button
               type="button"
               onClick={() => onChangeTab('stage')}
-              className="flex items-center gap-2 font-editorial text-[22px] font-semibold tracking-[-0.02em] text-[var(--ink-primary)]"
+              className="flex items-center"
+              aria-label="Ember 首页"
             >
-              <EmberLogoMark size={30} theme={resolvedTheme} />
-              <span>Ember</span>
+              <EmberBrandLockup size="mobile" theme={resolvedTheme} />
             </button>
 
             <div className="flex items-center gap-1.5">

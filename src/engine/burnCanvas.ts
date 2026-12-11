@@ -93,55 +93,83 @@ function buildPaperStripPoly(
 }
 
 /**
- * Draws a borderless matte golden-ochre cork cigarette filter band at the bottom of a vertical cigarette
- * with subtle organic scissor-cut seam and tiny tactile cork flecks (harmonized with Claude earth tones).
+ * Draws ONE unified borderless faceted hand-cut vertical cigarette (white paper shaft + warm matte
+ * yellow cork filter + subtle cork flecks) clipped to the EXACT SAME animated silhouette polygon,
+ * so the white shaft and yellow filter breathe/boil in 100% lockstep with zero edge detachment.
  */
-function drawVerticalYellowFilter(
+function drawUnifiedVerticalCigarette(
   ctx: CanvasRenderingContext2D,
   cx: number,
-  filterTopY: number,
+  topY: number,
   bottomY: number,
+  filterTopY: number,
   halfW: number,
   seed: number,
+  serratedTop: boolean,
   isDark: boolean
 ): void {
-  const rand = mulberry32(seed);
+  const cigPoly = buildPaperStripPoly(cx, topY, bottomY, halfW, seed, serratedTop);
+  const paperColor = isDark ? '#F3EFE7' : '#FAF9F5';
   const filterColor = isDark ? '#DFAF50' : '#E7B957';
   const fleckColor = isDark ? '#C59134' : '#D19F3F';
 
+  // 1. Fill full unified cigarette silhouette in matte off-white paper
+  drawPaperCutPoly(ctx, cigPoly, paperColor);
+
+  // 2. Clip strictly inside the EXACT SAME boiling silhouette so the yellow filter shares
+  //    every millimeter of the outer faceted edges and moves in complete unity!
+  const rand = mulberry32(seed + 71);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(cigPoly[0][0], cigPoly[0][1]);
+  for (let i = 1; i < cigPoly.length; i++) {
+    ctx.lineTo(cigPoly[i][0], cigPoly[i][1]);
+  }
+  ctx.closePath();
+  ctx.clip();
+
+  const seamJitterL = (rand() - 0.5) * 2.0;
+  const seamJitterM = (rand() - 0.5) * 2.2;
+  const seamJitterR = (rand() - 0.5) * 2.0;
+
+  // Oversize horizontally beyond halfW because clip() trims it crisply to cigPoly's live edges!
   drawPaperCutPoly(
     ctx,
     [
-      [cx - halfW + 0.5, filterTopY + 1.2],
-      [cx - halfW * 0.15, filterTopY - 1.2],
-      [cx + halfW - 0.5, filterTopY + 0.8],
-      [cx + halfW - 1.2, bottomY - 1],
-      [cx + halfW * 0.2, bottomY + 2.4],
-      [cx - halfW + 1, bottomY - 0.5],
+      [cx - halfW - 10, filterTopY + seamJitterL],
+      [cx, filterTopY + seamJitterM],
+      [cx + halfW + 10, filterTopY + seamJitterR],
+      [cx + halfW + 10, bottomY + 12],
+      [cx - halfW - 10, bottomY + 12],
     ],
     filterColor
   );
 
-  // Subtle matte golden-cork flecks (2–3 understated paper-cut marks, zero noise clutter)
-  const h = bottomY - filterTopY;
-  if (h > 22) {
-    for (let i = 0; i < 3; i++) {
-      const fx = cx + (rand() - 0.5) * halfW * 1.15;
-      const fy = filterTopY + h * (0.28 + i * 0.24) + (rand() - 0.5) * 4;
-      const fw = 2.6 + rand() * 2.2;
-      const fh = 1.6 + rand() * 1.4;
+  // Synchronized subtle matte cork flecks (anchored with gentle coordinated micro-boil)
+  const filterH = bottomY - filterTopY;
+  if (filterH > 20) {
+    const fleckSpecs: Array<[number, number, number, number]> = [
+      [-0.26, 0.30, 3.1, 1.8],
+      [0.24, 0.52, 2.8, 1.7],
+      [-0.12, 0.74, 3.3, 1.8],
+    ];
+    fleckSpecs.forEach(([xFrac, yFrac, fw, fh]) => {
+      const fx = cx + halfW * xFrac + (rand() - 0.5) * 1.4;
+      const fy = filterTopY + filterH * yFrac + (rand() - 0.5) * 1.4;
       drawPaperCutPoly(
         ctx,
         [
           [fx - fw, fy - fh],
-          [fx + fw, fy - fh * 0.6],
-          [fx + fw * 0.8, fy + fh],
-          [fx - fw * 0.9, fy + fh * 0.7],
+          [fx + fw, fy - fh * 0.7],
+          [fx + fw * 0.85, fy + fh],
+          [fx - fw * 0.9, fy + fh * 0.8],
         ],
         fleckColor
       );
-    }
+    });
   }
+
+  ctx.restore();
 }
 
 /**
@@ -168,15 +196,13 @@ function drawIdleStage(
   ctx.translate(w / 2, h / 2);
   ctx.scale(scale, scale);
 
-  // 1. Borderless faceted hand-cut vertical cigarette: upper white paper (~70%) + lower warm yellow filter (~30%)
+  // 1. Unified borderless hand-cut vertical cigarette (white paper + warm yellow filter moving as ONE)
   const barSeed = state.reducedMotion ? 42 : 42 + (boilFrame % 3);
   const topY = -104 + liftY;
   const bottomY = 108 + liftY * 0.4;
   const filterSplitY = bottomY - (bottomY - topY) * 0.30;
 
-  const barPoly = buildPaperStripPoly(-62, topY, bottomY, 21, barSeed, false);
-  drawPaperCutPoly(ctx, barPoly, isDark ? '#F3EFE7' : '#FAF9F5');
-  drawVerticalYellowFilter(ctx, -62, filterSplitY, bottomY, 21, 520, isDark);
+  drawUnifiedVerticalCigarette(ctx, -62, topY, bottomY, filterSplitY, 21, barSeed, false, isDark);
 
   // Subtle charging ember anticipation bloom at top tip while pressing
   if (charge > 0.04) {
@@ -351,12 +377,9 @@ function drawBurningStage(
   // 1b. Seamless Continuous Dry-Brush Ribbon
   drawContinuousSmokeRibbon(ctx, ribbonPts, 9.5 + puff * 3.2, 510 + (hb % 3), isDark ? 0.86 : 0.95, inkRgb);
 
-  // 2. Shortening Borderless Faceted White Paper Cigarette + Warm Yellow Cork Filter at bottom
-  const paperPoly = buildPaperStripPoly(cx, topY, bottomY, halfW, 700 + (hb % 2), true);
-  drawPaperCutPoly(ctx, paperPoly, isDark ? '#F2EEE6' : '#FAF9F5');
-
+  // 2. Shortening unified hand-cut cigarette (white paper + yellow cork filter clipped to same silhouette)
   const filterTopY = bottomY - filterH;
-  drawVerticalYellowFilter(ctx, cx, filterTopY, bottomY, halfW, 705, isDark);
+  drawUnifiedVerticalCigarette(ctx, cx, topY, bottomY, filterTopY, halfW, 700 + (hb % 3), true, isDark);
 
   // Crisp dry-brush char seam along jagged top burn edge
   drawDryBrushStroke(
@@ -516,29 +539,31 @@ function drawRestingStage(
   ctx.translate(cx, baseY);
   ctx.scale(scale, scale);
 
-  // Horizontal shortened stub: warm matte yellow cork filter on left + white paper on right
+  // Horizontal shortened stub: unified clipped silhouette so filter & white shaft share exact edges
   ctx.save();
   ctx.translate(-34, -8);
   ctx.rotate(0.11);
+  const stubPoly: Vec2[] = [
+    [-58, -14],
+    [50, -13],
+    [55, -3],
+    [48, 5],
+    [53, 14],
+    [-59, 15],
+  ];
+  drawPaperCutPoly(ctx, stubPoly, isDark ? '#F2EEE6' : '#FAF9F5');
+  ctx.beginPath();
+  ctx.moveTo(stubPoly[0][0], stubPoly[0][1]);
+  for (let i = 1; i < stubPoly.length; i++) ctx.lineTo(stubPoly[i][0], stubPoly[i][1]);
+  ctx.closePath();
+  ctx.clip();
   drawPaperCutPoly(
     ctx,
     [
-      [-58, -14],
-      [50, -13],
-      [55, -3],
-      [48, 5],
-      [53, 14],
-      [-59, 15],
-    ],
-    isDark ? '#F2EEE6' : '#FAF9F5'
-  );
-  drawPaperCutPoly(
-    ctx,
-    [
-      [-58, -14],
-      [-10, -13.5],
-      [-10, 14.5],
-      [-59, 15],
+      [-64, -20],
+      [-10, -20],
+      [-10, 20],
+      [-64, 20],
     ],
     isDark ? '#DFAF50' : '#E7B957'
   );

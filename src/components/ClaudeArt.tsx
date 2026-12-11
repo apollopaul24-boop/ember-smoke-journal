@@ -320,7 +320,7 @@ function drawSilkyMicroBrush(
 }
 
 export function EmberLogoMark({
-  size = 32,
+  size = 34,
   theme = 'light',
   className = '',
 }: {
@@ -346,9 +346,11 @@ export function EmberLogoMark({
     ctx.scale((size * dpr) / 200, (size * dpr) / 200);
     ctx.clearRect(0, 0, 200, 200);
 
-    // Slight scale-up matching L4 header lockup clarity
-    ctx.translate(100, 103);
-    ctx.scale(1.16, 1.16);
+    // Optical framing: tighten bounding box and anchor the terracotta seal cleanly so its
+    // visual center of gravity sits right on the cap-height midline of "Ember" while the
+    // rising smoke wisp delicately extends upward above the cap-line.
+    ctx.translate(98, 96);
+    ctx.scale(1.12, 1.12);
     ctx.translate(-100, -100);
 
     // 1. Organic matte dusty terracotta pebble seal
@@ -404,5 +406,37 @@ export function EmberLogoMark({
       className={`block shrink-0 ${className}`}
       aria-hidden="true"
     />
+  );
+}
+
+/**
+ * Optically calibrated brand lockup (L4 Terracotta Seal + Newsreader "Ember").
+ * Aligns the visual center of mass of the terracotta seal dead-center with the cap-height
+ * of "Ember" (accounting for the empty descender space under "Ember" and circular optical
+ * overshoot) while the rising dry-brush smoke floats gracefully above the cap line.
+ */
+export function EmberBrandLockup({
+  size = 'mobile',
+  theme = 'light',
+}: {
+  size?: 'mobile' | 'desktop';
+  theme?: ResolvedTheme;
+}) {
+  const isDesktop = size === 'desktop';
+  return (
+    <span className="inline-flex items-center gap-[4px]">
+      <EmberLogoMark
+        size={isDesktop ? 36 : 33}
+        theme={theme}
+        className={isDesktop ? '-translate-y-[5.5px]' : '-translate-y-[4.5px]'}
+      />
+      <span
+        className={`font-editorial font-semibold leading-none tracking-[-0.025em] text-[var(--ink-primary)] ${
+          isDesktop ? 'text-[25px]' : 'text-[23px]'
+        }`}
+      >
+        Ember
+      </span>
+    </span>
   );
 }
