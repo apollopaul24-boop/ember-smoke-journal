@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AppShell } from './components/AppShell';
-import { BackfillModal } from './components/BackfillModal';
 import { PackView } from './components/PackView';
 import { PreferencesDrawer } from './components/PreferencesDrawer';
 import { RhythmView } from './components/RhythmView';
@@ -14,8 +13,6 @@ import { applyPaletteToDocument, resolvePalette } from './utils/themeEngine';
 export function App() {
   const store = useEmberStore();
   const [activeTab, setActiveTab] = useState<NavTab>('stage');
-  const [backfillOpen, setBackfillOpen] = useState(false);
-  const [backfillPresetTs, setBackfillPresetTs] = useState<number | undefined>(undefined);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [systemDark, setSystemDark] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
@@ -69,11 +66,6 @@ export function App() {
     setActiveTab(nextTab);
   };
 
-  const handleOpenBackfill = (presetTimestamp?: number) => {
-    setBackfillPresetTs(presetTimestamp);
-    setBackfillOpen(true);
-  };
-
   return (
     <AppShell
       activeTab={activeTab}
@@ -83,7 +75,6 @@ export function App() {
       activePalette={activePalette}
       onUpdateSettings={store.updateSettings}
       onToggleSound={handleToggleSound}
-      onOpenBackfill={() => handleOpenBackfill()}
       onOpenPreferences={() => setPreferencesOpen(true)}
       todayEntries={todayEntries}
       dailyQuota={store.settings.dailyQuota}
@@ -115,7 +106,6 @@ export function App() {
           accentColor={activeAccent}
           onUpdateTag={store.updateEntryTag}
           onRemoveEntry={store.removeEntry}
-          onOpenBackfill={handleOpenBackfill}
         />
       )}
 
@@ -128,29 +118,9 @@ export function App() {
           accentColor={activeAccent}
           onUpdateSettings={store.updateSettings}
           onSavePack={store.savePack}
-          onOpenBackfill={() => handleOpenBackfill()}
           onOpenPreferences={() => setPreferencesOpen(true)}
         />
       )}
-
-      <BackfillModal
-        open={backfillOpen}
-        initialTimestamp={backfillPresetTs}
-        customTags={store.settings.customTags}
-        onClose={() => {
-          setBackfillOpen(false);
-          setBackfillPresetTs(undefined);
-        }}
-        onConfirm={({ timestamp, tag }) => {
-          store.addEntry({
-            timestamp,
-            durationSec: 180,
-            mode: 'ritual',
-            tag,
-            isBackfill: true,
-          });
-        }}
-      />
 
       <PreferencesDrawer
         open={preferencesOpen}

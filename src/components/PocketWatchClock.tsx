@@ -1,0 +1,405 @@
+import { useEffect, useRef } from 'react';
+import type { ResolvedTheme, ThemePaletteDefinition } from '../types/ember';
+import type { ActivePauseTimer } from '../engine/pauseTimer';
+import { evaluatePauseTimer } from '../engine/pauseTimer';
+import {
+  drawDryBrushStroke,
+  drawInkTick,
+  drawOrganicPebble,
+  drawPaperCutPoly,
+  mulberry32,
+  type Vec2,
+} from '../engine/dryBrush';
+
+interface PocketWatchClockProps {
+  size?: number;
+  theme: ResolvedTheme;
+  palette: ThemePaletteDefinition;
+  /** Active craving-pause countdown timer (null when idle) */
+  activeTimer: ActivePauseTimer | null;
+  /** Progress [0..1] toward target interval when idle */
+  intervalProgress: number;
+  reducedMotion?: boolean;
+  className?: string;
+}
+
+function sampleArc(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  startAngle: number,
+  endAngle: number,
+  steps = 22,
+  seed = 1,
+  wobble = 0.045
+): Vec2[] {
+  const rand = mulberry32(seed);
+  const pts: Vec2[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    const a = startAngle + (endAngle - startAngle) * u;
+    const w = 1 + (rand() - 0.5) * wobble + Math.sin(u * Math.PI * 3 + seed) * (wobble * 0.35);
+    pts.push([cx + Math.cos(a) * rx * w, cy + Math.sin(a) * ry * w]);
+  }
+  return pts;
+}
+
+function drawFacetedDisc(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  sides: number,
+  rot: number,
+  fill: string,
+  seed = 43
+): void {
+  const rand = mulberry32(seed);
+  const pts: Vec2[] = [];
+  for (let i = 0; i < sides; i++) {
+    const a = rot + (i / sides) * Math.PI * 2;
+    const rad = r * (0.94 + rand() * 0.11);
+    pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+  }
+  drawPaperCutPoly(ctx, pts, fill);
+}
+
+function drawWedgeSector(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  startAngle: number,
+  endAngle: number,
+  fill: string,
+  seed = 45
+): void {
+  const sweep = endAngle - startAngle;
+  if (Math.abs(sweep) < 0.015) return;
+  const rand = mulberry32(seed);
+  const steps = Math.max(8, Math.round(Math.abs(sweep) * 9));
+  const pts: Vec2[] = [[cx, cy]];
+  for (let i = 0; i <= steps; i++) {
+    const a = startAngle + sweep * (i / steps);
+    const rad = r * (0.965 + (rand() - 0.5) * 0.04);
+    pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+  }
+  drawPaperCutPoly(ctx, pts, fill);
+}
+
+/**
+ * Approved Concept C1 ("陶土怀表破框" — Pocket Watch Breakout):
+ * Sibling to the L4 Brand Logo: borderless matte theme pebble housing + breakout dry-brush
+ * pocket-watch crown loop + faceted off-white paper dial + REAL wall-clock moving hands.
+ *
+ * - Everyday idle mode: hour, minute, and delicate accent second hands track REAL current local
+ *   wall-clock time seamlessly, while the faint theme sector mirrors interval progress.
+ * - Active countdown mode: matte theme wedge shrinks in exact real-time lockstep with remaining
+ *   duration (`remainingRatio`), bold pointer tracks the exact wedge edge, fine second needle
+ *   sweeps real remaining seconds, and breakout ticks breathe on the 1-second beat.
+ */
+export function PocketWatchClock({
+  size = 56,
+  theme,
+  palette,
+  activeTimer,
+  intervalProgress,
+  reducedMotion = false,
+  className = '',
+}: PocketWatchClockProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const propsRef = useRef({
+    size,
+    theme,
+    palette,
+    activeTimer,
+    intervalProgress,
+    reducedMotion,
+  });
+
+  propsRef.current = {
+    size,
+    theme,
+    palette,
+    activeTimer,
+    intervalProgress,
+    reducedMotion,
+  };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let rafId = 0;
+    let lastDrawMs = 0;
+
+    const drawFrame = (nowPerf: number) => {
+      const frameBudget = propsRef.current.size >= 96 ? 32 : 50;
+      if (lastDrawMs > 0 && nowPerf - lastDrawMs < frameBudget) {
+        rafId = window.requestAnimationFrame(drawFrame);
+        return;
+      }
+      lastDrawMs = nowPerf;
+      const {
+        size: curSize,
+        theme: curTheme,
+        palette: curPalette,
+        activeTimer: curTimer,
+        intervalProgress: curIntervalProg,
+        reducedMotion: curReduced,
+      } = propsRef.current;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const targetPx = Math.round(curSize * dpr);
+      if (canvas.width !== targetPx || canvas.height !== targetPx) {
+        canvas.width = targetPx;
+        canvas.height = targetPx;
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const nowMs = Date.now();
+      const nowDate = new Date(nowMs);
+      const isDark = curTheme === 'dark';
+      const c = curPalette.colors;
+
+      const stageColor = isDark ? c.nightStage : c.stage;
+      const accentColor = isDark ? c.nightAccent : c.accent;
+      const inkColor = isDark ? '#F4F2EC' : '#141413';
+      const paperColor = isDark ? '#F2EEE6' : '#FAF9F5';
+      const cardInk = '#141413';
+
+      const timerStatus = curTimer ? evaluatePauseTimer(curTimer, nowMs) : null;
+      const isCountdownActive = Boolean(timerStatus && !timerStatus.isFinished);
+
+      // Gentle 4Hz hand-drawn micro-boil when active (or calm static seed when reducedMotion)
+      const boilStep = curReduced ? 0 : Math.floor(nowMs / 280) % 2;
+      const secPulse = isCountdownActive && !curReduced
+        ? Math.pow(Math.max(0, Math.cos(((nowMs % 1000) / 1000) * Math.PI * 2)), 4)
+        : 0;
+
+      const topA = -Math.PI / 2;
+      const cx = 101;
+      const cy = 115;
+
+      ctx.save();
+      ctx.scale((curSize * dpr) / 200, (curSize * dpr) / 200);
+      ctx.clearRect(0, 0, 200, 200);
+
+      // 1. Top breakout pocket-watch crown neck & dry-brush loop
+      drawPaperCutPoly(
+        ctx,
+        [
+          [91, 44],
+          [111, 43],
+          [113, 57],
+          [89, 58],
+        ],
+        accentColor
+      );
+      const crownLoop = sampleArc(101, 31, 16, 14, Math.PI * 0.85, Math.PI * 2.15, 22, 101, 0.045);
+      drawDryBrushStroke(ctx, crownLoop, {
+        width: 8.6,
+        seed: 102 + (isCountdownActive ? boilStep : 0),
+        color: inkColor,
+        bristles: 5,
+        taperStart: 0.08,
+        taperEnd: 0.08,
+      });
+
+      // 2. Organic matte theme-synced pebble watch body
+      drawOrganicPebble(ctx, 100, 114, 67, 64, -0.14, stageColor, 41);
+
+      // 3. Tilted borderless hand-cut off-white paper dial face
+      drawFacetedDisc(ctx, cx, cy, 45, 11, -0.18, paperColor, 43);
+
+      // 4. Real-time matte progress wedge inside dial
+      if (isCountdownActive && timerStatus) {
+        // Countdown wedge shrinks strictly with real remaining wall-clock ratio (1 -> 0)
+        const wedgeEnd = topA + timerStatus.remainingRatio * Math.PI * 2;
+        ctx.save();
+        ctx.globalAlpha = isDark ? 0.44 : 0.34;
+        drawWedgeSector(ctx, cx, cy, 40.5, topA, wedgeEnd, accentColor, 45);
+        ctx.restore();
+      } else if (curIntervalProg > 0.015) {
+        // Idle wedge softly reflects progress toward target smoking interval
+        const clamped = Math.min(1, Math.max(0, curIntervalProg));
+        const wedgeEnd = topA + clamped * Math.PI * 2;
+        ctx.save();
+        ctx.globalAlpha = isDark ? 0.28 : 0.22;
+        drawWedgeSector(ctx, cx, cy, 40.5, topA, wedgeEnd, accentColor, 45);
+        ctx.restore();
+      }
+
+      // 5. Dial ticks (4 cardinal ticks at 56px; refined 12-hour marks at larger drawer scale)
+      if (curSize >= 96) {
+        for (let i = 0; i < 12; i++) {
+          const a = topA + (i / 12) * Math.PI * 2;
+          const isMajor = i % 3 === 0;
+          const rOut = 38.5;
+          const rIn = isMajor ? 30.5 : 34.5;
+          drawInkTick(
+            ctx,
+            cx + Math.cos(a) * rOut,
+            cy + Math.sin(a) * rOut,
+            cx + Math.cos(a) * rIn,
+            cy + Math.sin(a) * rIn,
+            isMajor ? 4.4 : 2.6,
+            200 + i,
+            isMajor ? 0.88 : 0.46,
+            cardInk
+          );
+        }
+      } else {
+        drawInkTick(ctx, cx, 77, cx, 86, 5.2, 51, 0.9, cardInk);
+        drawInkTick(ctx, 138, cy, 130, cy, 4.6, 52, 0.72, cardInk);
+        drawInkTick(ctx, cx, 152, cx, 144, 4.6, 53, 0.72, cardInk);
+        drawInkTick(ctx, 64, cy, 72, cy, 4.6, 54, 0.72, cardInk);
+      }
+
+      // 6. Real wall-clock precision hands!
+      const ms = nowDate.getMilliseconds();
+      const sec = nowDate.getSeconds() + (curReduced ? 0 : ms / 1000);
+      const min = nowDate.getMinutes() + sec / 60;
+      const hour12 = (nowDate.getHours() % 12) + min / 60;
+
+      if (isCountdownActive && timerStatus) {
+        // Countdown mode:
+        // - Primary charcoal hand tracks the EXACT remaining wedge edge in real time
+        const remainAngle = topA + timerStatus.remainingRatio * Math.PI * 2;
+        // - Secondary subtle charcoal hand keeps real-time minute/clock anchor feel OR remaining-minute sweep
+        const remSecondsInMin = (timerStatus.remainingMs % 60000) / 1000;
+        const secAngle = topA + (remSecondsInMin / 60) * Math.PI * 2;
+
+        // Bold remaining-progress hand
+        drawInkTick(
+          ctx,
+          cx,
+          cy,
+          cx + Math.cos(remainAngle) * 31.5,
+          cy + Math.sin(remainAngle) * 31.5,
+          6.8,
+          55,
+          0.96,
+          cardInk
+        );
+
+        // Live ticking accent second hand synced to exact remaining seconds
+        drawInkTick(
+          ctx,
+          cx - Math.cos(secAngle) * 7,
+          cy - Math.sin(secAngle) * 7,
+          cx + Math.cos(secAngle) * 35.5,
+          cy + Math.sin(secAngle) * 35.5,
+          3.8,
+          56,
+          0.96,
+          accentColor
+        );
+      } else {
+        // Everyday Idle mode: true real local time (Hour + Minute + live Second hand!)
+        const hourAngle = topA + (hour12 / 12) * Math.PI * 2;
+        const minAngle = topA + (min / 60) * Math.PI * 2;
+        const secAngle = topA + (sec / 60) * Math.PI * 2;
+
+        // Short bold charcoal hour hand
+        drawInkTick(
+          ctx,
+          cx,
+          cy,
+          cx + Math.cos(hourAngle) * 21.5,
+          cy + Math.sin(hourAngle) * 21.5,
+          7.4,
+          55,
+          0.96,
+          cardInk
+        );
+
+        // Longer crisp charcoal minute hand
+        drawInkTick(
+          ctx,
+          cx,
+          cy,
+          cx + Math.cos(minAngle) * 32.5,
+          cy + Math.sin(minAngle) * 32.5,
+          5.2,
+          56,
+          0.92,
+          cardInk
+        );
+
+        // Delicate real-time sweeping accent second hand
+        drawInkTick(
+          ctx,
+          cx - Math.cos(secAngle) * 6.5,
+          cy - Math.sin(secAngle) * 6.5,
+          cx + Math.cos(secAngle) * 35,
+          cy + Math.sin(secAngle) * 35,
+          3.0,
+          58,
+          0.92,
+          accentColor
+        );
+      }
+
+      // Center pin pebble
+      drawOrganicPebble(ctx, cx, cy, 6.0, 5.7, 0.2, accentColor, 57);
+
+      // 7. Upper-right breakout dry-brush kinetic ticks (breathe subtly with real 1-second beat when active)
+      const pulseBoost = secPulse * 3.5;
+      const tickAlpha = isCountdownActive ? 0.88 + secPulse * 0.1 : 0.72;
+      drawInkTick(
+        ctx,
+        154,
+        62,
+        169 + pulseBoost * 0.8,
+        48 - pulseBoost * 0.8,
+        isCountdownActive ? 7.2 : 5.8,
+        61 + (isCountdownActive ? boilStep : 0),
+        tickAlpha,
+        inkColor
+      );
+      drawInkTick(
+        ctx,
+        166,
+        82,
+        182 + pulseBoost,
+        76 - pulseBoost * 0.3,
+        isCountdownActive ? 6.4 : 5.2,
+        62 + (isCountdownActive ? boilStep : 0),
+        tickAlpha * 0.9,
+        inkColor
+      );
+      if (isCountdownActive) {
+        drawInkTick(
+          ctx,
+          140,
+          44,
+          148 + pulseBoost * 0.4,
+          29 - pulseBoost * 0.9,
+          5.8,
+          63 + boilStep,
+          0.8 + secPulse * 0.18,
+          accentColor
+        );
+      }
+
+      ctx.restore();
+
+      rafId = window.requestAnimationFrame(drawFrame);
+    };
+
+    rafId = window.requestAnimationFrame(drawFrame);
+    return () => window.cancelAnimationFrame(rafId);
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{ width: size, height: size }}
+      className={`block shrink-0 ${className}`}
+      aria-hidden="true"
+    />
+  );
+}

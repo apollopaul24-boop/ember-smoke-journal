@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
-import { PenLine, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type { EmberSettings, ResolvedTheme, SmokeEntry } from '../types/ember';
-import { soundEngine } from '../engine/soundEngine';
 import {
   DEFAULT_CONTEXT_TAGS,
   buildDayBuckets,
@@ -13,7 +12,6 @@ import {
   formatDurationCompact,
   formatTimeHHMM,
   startOfLocalDay,
-  toLocalDateKey,
 } from '../utils/analytics';
 import { ClaudeSpotArt } from './ClaudeArt';
 
@@ -27,18 +25,6 @@ interface RhythmViewProps {
   accentColor: string;
   onUpdateTag: (id: string, tag: string | undefined) => void;
   onRemoveEntry: (id: string) => void;
-  onOpenBackfill: (presetTimestamp?: number) => void;
-}
-
-function buildPresetTimestampForDateKey(dateKey: string): number {
-  const nowMs = Date.now();
-  if (dateKey === toLocalDateKey(nowMs)) {
-    return nowMs - 20 * 60000;
-  }
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const now = new Date(nowMs);
-  const candidate = new Date(y, (m || 1) - 1, d || 1, now.getHours(), now.getMinutes());
-  return Math.min(nowMs, candidate.getTime());
 }
 
 export function RhythmView({
@@ -49,7 +35,6 @@ export function RhythmView({
   accentColor,
   onUpdateTag,
   onRemoveEntry,
-  onOpenBackfill,
 }: RhythmViewProps) {
   const [range, setRange] = useState<RangeKey>('today');
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
@@ -108,26 +93,9 @@ export function RhythmView({
   return (
     <div className="flex flex-col gap-5 pb-4">
       <div>
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="font-editorial text-[26px] sm:text-[28px] leading-tight font-medium tracking-[-0.015em] text-[var(--ink-primary)]">
-            踪迹 · <span className="italic font-normal text-[var(--ink-secondary)]">Trace</span>
-          </h1>
-
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playSliderTick();
-              onOpenBackfill(
-                activeDayBucket ? buildPresetTimestampForDateKey(activeDayBucket.dateKey) : undefined
-              );
-            }}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--ink-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-[var(--clay-border)] hover:bg-[var(--clay-tint)] active:scale-[0.98]"
-            aria-label="补记一根"
-          >
-            <PenLine className="h-3.5 w-3.5 text-[var(--clay-primary)]" strokeWidth={1.85} />
-            <span>补记</span>
-          </button>
-        </div>
+        <h1 className="font-editorial text-[26px] sm:text-[28px] leading-tight font-medium tracking-[-0.015em] text-[var(--ink-primary)]">
+          踪迹 · <span className="italic font-normal text-[var(--ink-secondary)]">Trace</span>
+        </h1>
         <p className="mt-1 text-[13px] text-[var(--ink-muted)]">{subtitle}</p>
 
         <div
@@ -201,17 +169,6 @@ export function RhythmView({
               <ClaudeSpotArt variant="calm-empty" width={128} height={96} theme={resolvedTheme} accentColor={accentColor} />
               <p className="mt-3 font-editorial text-[17px] font-medium text-[var(--ink-primary)]">宁静空态</p>
               <p className="mt-1 text-[12.5px] text-[var(--ink-secondary)]">今日尚无点燃记录，一切保持从容。</p>
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playSliderTick();
-                  onOpenBackfill();
-                }}
-                className="mt-4 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--clay-deep)] hover:bg-[var(--clay-tint)] transition-colors"
-              >
-                <PenLine className="h-3.5 w-3.5 text-[var(--clay-primary)]" strokeWidth={1.85} />
-                <span>补记先前一根</span>
-              </button>
             </div>
           ) : (
             <div className="rounded-[22px] bg-[var(--paper-oatmeal)] px-5 py-4">
@@ -263,9 +220,6 @@ export function RhythmView({
                             >
                               {entry.tag ?? '+ 情境'}
                             </button>
-                            {entry.isBackfill && (
-                              <span className="text-[11px] text-[var(--ink-muted)]">补记</span>
-                            )}
                           </div>
 
                           <button
@@ -320,29 +274,6 @@ export function RhythmView({
                   );
                 })}
               </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playSliderTick();
-                  onOpenBackfill();
-                }}
-                className="group mt-2.5 flex w-full items-center gap-3 border-t border-dashed border-[var(--paper-strong)]/60 pt-3 text-left transition-colors"
-              >
-                <span className="w-[46px] shrink-0 text-[12px] font-medium text-[var(--ink-muted)] transition-colors group-hover:text-[var(--clay-primary)]">
-                  补录
-                </span>
-                <div className="relative flex w-3 shrink-0 items-center justify-center">
-                  <span className="h-2.5 w-2.5 rounded-full border border-dashed border-[var(--clay-primary)]/75 bg-transparent transition-colors group-hover:border-[var(--clay-primary)] group-hover:bg-[var(--clay-tint)]" />
-                </div>
-                <span className="flex-1 text-[12.5px] text-[var(--ink-secondary)] transition-colors group-hover:text-[var(--ink-primary)]">
-                  漏记了先前一根？静默补录并重算间隔
-                </span>
-                <PenLine
-                  className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] opacity-70 transition-all group-hover:text-[var(--clay-primary)] group-hover:opacity-100"
-                  strokeWidth={1.8}
-                />
-              </button>
             </div>
           )}
         </>
@@ -415,29 +346,6 @@ export function RhythmView({
                   );
                 })}
               </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playSliderTick();
-                  onOpenBackfill();
-                }}
-                className="group mt-2.5 flex w-full items-center gap-3 border-t border-dashed border-[var(--paper-strong)]/60 pt-3 text-left transition-colors"
-              >
-                <span className="w-[46px] shrink-0 text-[12px] font-medium text-[var(--ink-muted)] transition-colors group-hover:text-[var(--clay-primary)]">
-                  补录
-                </span>
-                <div className="relative flex w-3 shrink-0 items-center justify-center">
-                  <span className="h-2.5 w-2.5 rounded-full border border-dashed border-[var(--clay-primary)]/75 bg-transparent transition-colors group-hover:border-[var(--clay-primary)] group-hover:bg-[var(--clay-tint)]" />
-                </div>
-                <span className="flex-1 text-[12.5px] text-[var(--ink-secondary)] transition-colors group-hover:text-[var(--ink-primary)]">
-                  漏记了先前一根？静默补录并重算间隔
-                </span>
-                <PenLine
-                  className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] opacity-70 transition-all group-hover:text-[var(--clay-primary)] group-hover:opacity-100"
-                  strokeWidth={1.8}
-                />
-              </button>
             </div>
 
             <div className="mt-2 flex items-center justify-between pl-5 text-[11px] tabular-nums text-[var(--ink-muted)]">
@@ -462,17 +370,9 @@ export function RhythmView({
                   {activeDayBucket.label}（周{activeDayBucket.weekdayLabel}）· {activeDayBucket.count} 支 · ¥
                   {activeDayBucket.cost.toFixed(1)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playSliderTick();
-                    onOpenBackfill(buildPresetTimestampForDateKey(activeDayBucket.dateKey));
-                  }}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-[var(--clay-primary)] transition-colors hover:text-[var(--clay-deep)]"
-                >
-                  <PenLine className="h-3 w-3" strokeWidth={2} />
-                  <span>补记当日</span>
-                </button>
+                <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--ink-muted)]">
+                  尼古丁 {activeDayBucket.nicotineMg} mg
+                </span>
               </div>
             )}
           </div>

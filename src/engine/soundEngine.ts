@@ -397,6 +397,35 @@ class EmberSoundEngine {
     osc.start(now);
     osc.stop(now + 0.17);
   }
+
+  /** Warm whisper-soft porcelain bell harmonic when a craving-pause countdown completes. */
+  playTimerChime() {
+    this.vibrate([10, 45, 14]);
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const notes: Array<{ hz: number; delay: number; peak: number; decay: number }> = [
+      { hz: 528, delay: 0, peak: 0.042, decay: 1.05 },
+      { hz: 792, delay: 0.09, peak: 0.022, decay: 0.95 },
+    ];
+
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.hz, now + n.delay);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now + n.delay);
+      gain.gain.linearRampToValueAtTime(n.peak, now + n.delay + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.delay + n.decay);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + n.delay);
+      osc.stop(now + n.delay + n.decay + 0.04);
+    }
+  }
 }
 
 export const soundEngine = new EmberSoundEngine();

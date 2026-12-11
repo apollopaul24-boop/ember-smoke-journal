@@ -31,7 +31,17 @@ import {
   type BreathMode,
   type BreathState,
 } from '../engine/breathPhysics';
+import {
+  createPauseTimer,
+  evaluatePauseTimer,
+  extendPauseTimer,
+  loadPersistedPauseTimer,
+  savePersistedPauseTimer,
+  type ActivePauseTimer,
+} from '../engine/pauseTimer';
 import { soundEngine } from '../engine/soundEngine';
+import { PauseTimerSheet } from './PauseTimerSheet';
+import { PocketWatchClock } from './PocketWatchClock';
 
 const ACTIVE_BURN_STORAGE_KEY = 'ember_active_burn_v1';
 const CHARGE_DURATION_MS = 560;
@@ -113,11 +123,17 @@ export function StageView({
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [breathUiLabelMode, setBreathUiLabelMode] = useState<BreathMode>('idle');
   const [hasInhaledInSession, setHasInhaledInSession] = useState(false);
+  const [activePauseTimer, setActivePauseTimer] = useState<ActivePauseTimer | null>(() =>
+    loadPersistedPauseTimer()
+  );
+  const [completedPauseMin, setCompletedPauseMin] = useState<number | null>(null);
+  const [timerSheetOpen, setTimerSheetOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const puffFillBarRef = useRef<HTMLSpanElement | null>(null);
   const puffUnderlineRef = useRef<HTMLSpanElement | null>(null);
+  const ritualProgressBarRef = useRef<HTMLSpanElement | null>(null);
   const canvasSizeRef = useRef({ w: 340, h: 360 });
   const dragOriginXRef = useRef<number | null>(null);
   const canvasPointerRef = useRef<{
@@ -183,9 +199,25 @@ export function StageView({
   }, []);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 15000);
+    const intervalMs = activePauseTimer || timerSheetOpen ? 500 : 10000;
+    const id = window.setInterval(() => setNowMs(Date.now()), intervalMs);
     return () => window.clearInterval(id);
-  }, []);
+  }, [activePauseTimer, timerSheetOpen]);
+
+  // Evaluate wall-clock pause timer completion accurately (foreground chime, silent after background sleep)
+  useEffect(() => {
+    if (!activePauseTimer) return;
+    const status = evaluatePauseTimer(activePauseTimer, nowMs);
+    if (status.isFinished) {
+      const mins = Math.max(1, Math.round(activePauseTimer.durationSec / 60));
+      savePersistedPauseTimer(null);
+      setActivePauseTimer(null);
+      setCompletedPauseMin(mins);
+      if (nowMs - status.completedAtMs < 4000) {
+        soundEngine.playTimerChime();
+      }
+    }
+  }, [activePauseTimer, nowMs]);
 
   useEffect(() => {
     engineRef.current.phase = phase;
@@ -196,17 +228,24 @@ export function StageView({
     engineRef.current.reducedMotion = prefersReducedMotion || settings.reducedBoil;
   }, [phase, resolvedTheme, stageBgColor, oatmealBgColor, blushBgColor, prefersReducedMotion, settings.reducedBoil]);
 
-  // Update browser tab title during live burn so switching tabs still shows live count
+  const activePauseStatus = useMemo(
+    () => (activePauseTimer ? evaluatePauseTimer(activePauseTimer, nowMs) : null),
+    [activePauseTimer, nowMs]
+  );
+
+  // Update browser tab title during live burn or active craving-pause countdown
   useEffect(() => {
     if (phase === 'burning' && burnMode === 'live') {
       document.title = `${formatDurationClock(burnElapsedSec)} · Ember`;
+    } else if (activePauseStatus && !activePauseStatus.isFinished) {
+      document.title = `${formatDurationClock(activePauseStatus.remainingSec)} 静候 · Ember`;
     } else {
       document.title = 'Ember · 余烬节律';
     }
     return () => {
       document.title = 'Ember · 余烬节律';
     };
-  }, [phase, burnMode, burnElapsedSec]);
+  }, [phase, burnMode, burnElapsedSec, activePauseStatus]);
 
   useEffect(() => {
     if (phase !== 'resting' || !lastLoggedEntry) {
@@ -364,6 +403,11 @@ export function StageView({
     dragOriginXRef.current = null;
     setChargeRatio(0);
     setBurnElapsedSec(0);
+    // Gently clear any active pause countdown without friction when user decides to ignite
+    savePersistedPauseTimer(null);
+    setActivePauseTimer(null);
+    setCompletedPauseMin(null);
+    setTimerSheetOpen(false);
     lastAutoAshMarkRef.current = 0;
     lastBoostSaveMsRef.current = performance.now();
 
@@ -583,6 +627,9 @@ export function StageView({
         }
 
         eng.burnProgress = Math.max(0.04, status.progress);
+        if (!isLive && ritualProgressBarRef.current) {
+          ritualProgressBarRef.current.style.transform = `scaleX(${Math.min(1, Math.max(0.02, status.progress)).toFixed(4)})`;
+        }
 
         if (
           (eng.burnProgress > 0.38 && lastAutoAshMarkRef.current < 1) ||
@@ -667,6 +714,7 @@ export function StageView({
     if (phase === 'idle') {
       beginCharge();
     } else if (phase === 'burning') {
+      const isLiveMode = activeSessionRef.current?.mode === 'live' || burnMode === 'live';
       let captured = false;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -678,11 +726,13 @@ export function StageView({
         pointerId: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
-        switchedToWind: false,
+        switchedToWind: !isLiveMode,
         captured,
       };
       dragOriginXRef.current = e.clientX;
-      startInhale('canvas');
+      if (isLiveMode) {
+        startInhale('canvas');
+      }
     }
   };
 
@@ -789,7 +839,36 @@ export function StageView({
     setAddingTag(false);
   };
 
+  const handleStartPauseTimer = useCallback((durationMin: number) => {
+    const now = Date.now();
+    const timer = createPauseTimer(durationMin, now);
+    savePersistedPauseTimer(timer);
+    setCompletedPauseMin(null);
+    setActivePauseTimer(timer);
+    setNowMs(now);
+  }, []);
+
+  const handleExtendPauseTimer = useCallback((extraMin: number) => {
+    const now = Date.now();
+    setActivePauseTimer((prev) => {
+      if (!prev) return null;
+      const next = extendPauseTimer(prev, extraMin, now);
+      savePersistedPauseTimer(next);
+      return next;
+    });
+    setNowMs(now);
+  }, []);
+
+  const handleCancelPauseTimer = useCallback(() => {
+    savePersistedPauseTimer(null);
+    setActivePauseTimer(null);
+  }, []);
+
   const sinceLastMs = computeSinceLastMs(entries, nowMs);
+  const intervalProgress =
+    sinceLastMs !== null && settings.targetIntervalMin > 0
+      ? Math.min(1, Math.max(0, sinceLastMs / (settings.targetIntervalMin * 60000)))
+      : 0;
   const greeting = getTimeGreeting(nowMs);
   const todayCount = todayEntries.length;
   const isOverQuota = todayCount > settings.dailyQuota;
@@ -827,28 +906,75 @@ export function StageView({
             transition={{ duration: 0.22 }}
             className="mb-4 sm:mb-5"
           >
-            <h1 className="font-editorial text-[25px] sm:text-[30px] leading-[1.32] font-medium tracking-[-0.015em] text-[var(--ink-primary)]">
-              {greeting}，
-              <br />
-              {sinceLastMs !== null ? (
-                <>
-                  距上一根已过{' '}
-                  <span className="tabular-nums text-[var(--ink-primary)]">
-                    {formatDurationCompact(sinceLastMs)}
-                  </span>
-                </>
-              ) : (
-                <span>此刻很安静</span>
-              )}
-            </h1>
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="font-editorial text-[25px] sm:text-[30px] leading-[1.32] font-medium tracking-[-0.015em] text-[var(--ink-primary)]">
+                {greeting}，
+                <br />
+                {sinceLastMs !== null ? (
+                  <>
+                    距上一根已过{' '}
+                    <span className="tabular-nums text-[var(--ink-primary)]">
+                      {formatDurationCompact(sinceLastMs)}
+                    </span>
+                  </>
+                ) : (
+                  <span>此刻很安静</span>
+                )}
+              </h1>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playSliderTick();
+                  setTimerSheetOpen(true);
+                }}
+                className="group relative flex shrink-0 items-center justify-center rounded-full p-1 transition-transform hover:scale-[1.05] active:scale-[0.95]"
+                aria-label={
+                  activePauseStatus && !activePauseStatus.isFinished
+                    ? `静候倒计时进行中，剩余 ${formatDurationClock(activePauseStatus.remainingSec)}，轻点查看`
+                    : '打开手绘怀表计时器'
+                }
+                title={
+                  activePauseStatus && !activePauseStatus.isFinished
+                    ? `再忍片刻 · 还剩 ${formatDurationClock(activePauseStatus.remainingSec)}`
+                    : '静候计时 · Pause'
+                }
+              >
+                <PocketWatchClock
+                  size={56}
+                  theme={resolvedTheme}
+                  palette={activePalette}
+                  activeTimer={activePauseTimer}
+                  intervalProgress={intervalProgress}
+                  reducedMotion={prefersReducedMotion || settings.reducedBoil}
+                />
+              </button>
+            </div>
             <div className="mt-2.5 flex items-center justify-between gap-3">
-              <p className="text-[12.5px] text-[var(--ink-muted)]">
-                {isOverQuota
-                  ? `今日已达 ${todayCount} / ${settings.dailyQuota} 支 · 下一根不妨多停片刻`
-                  : sinceLastMs === null
-                    ? '长按画布或下方按钮，开启一次克制记录'
-                    : `建议间隔 ${settings.targetIntervalMin} 分钟 · 慢慢拉长节奏`}
-              </p>
+              {activePauseStatus && !activePauseStatus.isFinished ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playSliderTick();
+                    setTimerSheetOpen(true);
+                  }}
+                  className="text-left text-[12.5px] font-medium tabular-nums text-[var(--clay-deep)] hover:underline"
+                >
+                  再忍片刻 · 还剩 {formatDurationClock(activePauseStatus.remainingSec)}
+                </button>
+              ) : completedPauseMin !== null ? (
+                <p className="text-[12.5px] font-medium text-[var(--clay-deep)]">
+                  已稳稳度过 {completedPauseMin} 分钟 · 此刻更从容
+                </p>
+              ) : (
+                <p className="text-[12.5px] text-[var(--ink-muted)]">
+                  {isOverQuota
+                    ? `今日已达 ${todayCount} / ${settings.dailyQuota} 支 · 下一根不妨多停片刻`
+                    : sinceLastMs === null
+                      ? '长按画布或下方按钮，开启一次克制记录'
+                      : `建议间隔 ${settings.targetIntervalMin} 分钟 · 慢慢拉长节奏`}
+                </p>
+              )}
               <div
                 className="inline-flex shrink-0 items-center rounded-full bg-[var(--paper-recessed)] p-0.5 text-[11px]"
                 role="group"
@@ -896,11 +1022,13 @@ export function StageView({
           >
             <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--ink-primary)]">
               <span className="inline-block h-2 w-2 rounded-full bg-[var(--clay-primary)] animate-pulse" />
-              <span>{burnMode === 'live' ? '点燃 · 陪抽慢燃中（支持后台计时）' : '点燃 · 慢燃微仪式'}</span>
+              <span>{burnMode === 'live' ? '点燃 · 陪抽慢燃中' : '点燃 · 慢燃微仪式'}</span>
             </div>
-            <div className="tabular-nums text-[15px] font-medium text-[var(--ink-primary)]">
-              {formatDurationClock(burnElapsedSec)}
-            </div>
+            {burnMode === 'live' && (
+              <div className="tabular-nums text-[15px] font-medium text-[var(--ink-primary)]">
+                {formatDurationClock(burnElapsedSec)}
+              </div>
+            )}
           </motion.div>
         ) : (
           <motion.div
@@ -939,7 +1067,9 @@ export function StageView({
         role="region"
         aria-label={
           phase === 'burning'
-            ? '燃烧画布：按住吸，左右轻滑拂烟'
+            ? burnMode === 'live'
+              ? '燃烧画布：按住吸，左右轻滑拂烟'
+              : '微仪式燃烧画布：静候余烬落定'
             : phase === 'resting'
               ? '余烬归档画布'
               : '待燃画布：长按点燃'
@@ -952,7 +1082,7 @@ export function StageView({
         <canvas ref={canvasRef} className="block h-full w-full" />
 
         <AnimatePresence>
-          {phase === 'burning' && !hasInhaledInSession && (
+          {phase === 'burning' && burnMode === 'live' && !hasInhaledInSession && (
             <motion.div
               key="burn-hint-pill"
               initial={{ opacity: 0, y: 4 }}
@@ -1025,79 +1155,102 @@ export function StageView({
             </button>
           </motion.div>
         ) : phase === 'burning' ? (
-          <motion.div
-            key="burn-actions"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.2 }}
-            className="touch-hold-surface mt-4 flex items-center gap-2 rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] p-1.5"
-          >
-            <button
-              type="button"
-              onPointerDown={handleInhaleButtonPointerDown}
-              onPointerUp={handleInhaleButtonPointerEnd}
-              onPointerCancel={handleInhaleButtonPointerEnd}
-              onPointerLeave={handleInhaleButtonPointerEnd}
-              onLostPointerCapture={handleInhaleButtonPointerEnd}
-              onContextMenu={(e) => e.preventDefault()}
-              onKeyDown={(e) => {
-                if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
-                  e.preventDefault();
-                  startInhale('keyboard');
-                }
-              }}
-              onKeyUp={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  endInhale('keyboard');
-                }
-              }}
-              onBlur={() => endInhale('keyboard')}
-              aria-label="按住吸，松手呼"
-              aria-pressed={breathUiLabelMode === 'inhaling'}
-              className={`touch-hold-surface relative flex-1 overflow-hidden whitespace-nowrap rounded-full py-2.5 text-[15px] font-medium tracking-[0.06em] transition-colors ${
-                breathUiLabelMode === 'inhaling'
-                  ? 'text-[var(--clay-deep)]'
-                  : breathUiLabelMode === 'exhaling'
-                    ? 'text-[var(--ink-secondary)]'
-                    : 'text-[var(--ink-primary)] hover:bg-[var(--paper-recessed)]'
-              }`}
+          burnMode === 'live' ? (
+            <motion.div
+              key="burn-actions"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+              className="touch-hold-surface mt-4 flex items-center gap-2 rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] p-1.5"
             >
-              <span
-                ref={puffFillBarRef}
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 origin-center rounded-full bg-[var(--clay-primary)] will-change-transform"
-                style={{ transform: 'scaleX(0)', opacity: 0 }}
-              />
-              <span
-                ref={puffUnderlineRef}
-                aria-hidden="true"
-                className="pointer-events-none absolute bottom-0.5 left-4 right-4 h-[2px] origin-center rounded-full bg-[var(--clay-primary)] will-change-transform"
-                style={{ transform: 'scaleX(0)', opacity: 0 }}
-              />
-              <span className="relative z-10">
-                {breathUiLabelMode === 'exhaling' ? '呼' : '吸'}
-              </span>
-            </button>
-            <span className="h-4 w-px bg-[var(--paper-hairline)]" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={triggerAshFlick}
-              aria-label="抖灰"
-              className="touch-hold-surface whitespace-nowrap flex-1 rounded-full py-2.5 text-[15px] font-medium tracking-[0.06em] text-[var(--ink-secondary)] hover:bg-[var(--paper-recessed)] active:scale-[0.97] transition"
+              <button
+                type="button"
+                onPointerDown={handleInhaleButtonPointerDown}
+                onPointerUp={handleInhaleButtonPointerEnd}
+                onPointerCancel={handleInhaleButtonPointerEnd}
+                onPointerLeave={handleInhaleButtonPointerEnd}
+                onLostPointerCapture={handleInhaleButtonPointerEnd}
+                onContextMenu={(e) => e.preventDefault()}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+                    e.preventDefault();
+                    startInhale('keyboard');
+                  }
+                }}
+                onKeyUp={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    endInhale('keyboard');
+                  }
+                }}
+                onBlur={() => endInhale('keyboard')}
+                aria-label="按住吸，松手呼"
+                aria-pressed={breathUiLabelMode === 'inhaling'}
+                className={`touch-hold-surface relative flex-1 overflow-hidden whitespace-nowrap rounded-full py-2.5 text-[15px] font-medium tracking-[0.06em] transition-colors ${
+                  breathUiLabelMode === 'inhaling'
+                    ? 'text-[var(--clay-deep)]'
+                    : breathUiLabelMode === 'exhaling'
+                      ? 'text-[var(--ink-secondary)]'
+                      : 'text-[var(--ink-primary)] hover:bg-[var(--paper-recessed)]'
+                }`}
+              >
+                <span
+                  ref={puffFillBarRef}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 origin-center rounded-full bg-[var(--clay-primary)] will-change-transform"
+                  style={{ transform: 'scaleX(0)', opacity: 0 }}
+                />
+                <span
+                  ref={puffUnderlineRef}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-0.5 left-4 right-4 h-[2px] origin-center rounded-full bg-[var(--clay-primary)] will-change-transform"
+                  style={{ transform: 'scaleX(0)', opacity: 0 }}
+                />
+                <span className="relative z-10">
+                  {breathUiLabelMode === 'exhaling' ? '呼' : '吸'}
+                </span>
+              </button>
+              <span className="h-4 w-px bg-[var(--paper-hairline)]" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={triggerAshFlick}
+                aria-label="抖灰"
+                className="touch-hold-surface whitespace-nowrap flex-1 rounded-full py-2.5 text-[15px] font-medium tracking-[0.06em] text-[var(--ink-secondary)] hover:bg-[var(--paper-recessed)] active:scale-[0.97] transition"
+              >
+                抖
+              </button>
+              <button
+                type="button"
+                onClick={() => finishBurn()}
+                aria-label="摁灭"
+                className="whitespace-nowrap rounded-full bg-[var(--clay-primary)] px-7 py-2.5 text-[15px] font-medium tracking-[0.06em] text-[#FAF9F5] hover:bg-[var(--clay-hover)] active:scale-[0.97] transition"
+              >
+                灭
+              </button>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="ritual-whisper"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.24 }}
+              className="mt-4 flex h-12 flex-col items-center justify-center gap-2.5 px-6"
+              aria-live="polite"
             >
-              抖
-            </button>
-            <button
-              type="button"
-              onClick={() => finishBurn()}
-              aria-label="摁灭"
-              className="whitespace-nowrap rounded-full bg-[var(--clay-primary)] px-7 py-2.5 text-[15px] font-medium tracking-[0.06em] text-[#FAF9F5] hover:bg-[var(--clay-hover)] active:scale-[0.97] transition"
-            >
-              灭
-            </button>
-          </motion.div>
+              <div className="h-[2px] w-full max-w-[200px] overflow-hidden rounded-full bg-[var(--paper-hairline)]">
+                <span
+                  ref={ritualProgressBarRef}
+                  className="block h-full w-full origin-left rounded-full bg-[var(--clay-primary)] will-change-transform"
+                  style={{ transform: 'scaleX(0.04)' }}
+                />
+              </div>
+              <p className="font-editorial text-[13px] tracking-[0.04em] text-[var(--ink-muted)]">
+                一缕青烟，静候余韵落定
+              </p>
+            </motion.div>
+          )
         ) : (
           <motion.div
             key="rest-sheet"
@@ -1199,6 +1352,22 @@ export function StageView({
           </motion.div>
         )}
       </AnimatePresence>
+
+      <PauseTimerSheet
+        open={timerSheetOpen}
+        onClose={() => setTimerSheetOpen(false)}
+        nowMs={nowMs}
+        sinceLastMs={sinceLastMs}
+        targetIntervalMin={settings.targetIntervalMin}
+        activeTimer={activePauseTimer}
+        completedPauseMin={completedPauseMin}
+        theme={resolvedTheme}
+        palette={activePalette}
+        reducedMotion={prefersReducedMotion || settings.reducedBoil}
+        onStartTimer={handleStartPauseTimer}
+        onExtendTimer={handleExtendPauseTimer}
+        onCancelTimer={handleCancelPauseTimer}
+      />
     </div>
   );
 }

@@ -21,7 +21,6 @@ interface AppShellProps {
   activePalette: ThemePaletteDefinition;
   onUpdateSettings: (patch: Partial<EmberSettings>) => void;
   onToggleSound: () => void;
-  onOpenBackfill: () => void;
   onOpenPreferences: () => void;
   todayEntries: SmokeEntry[];
   dailyQuota: number;
@@ -42,7 +41,6 @@ export function AppShell({
   activePalette,
   onUpdateSettings,
   onToggleSound,
-  onOpenBackfill,
   onOpenPreferences,
   todayEntries,
   dailyQuota,
@@ -269,16 +267,6 @@ export function AppShell({
             );
           })}
         </nav>
-
-        <div className="mt-5">
-          <button
-            type="button"
-            onClick={onOpenBackfill}
-            className="w-full whitespace-nowrap rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-canvas)] py-2 text-[13px] font-medium text-[var(--ink-secondary)] hover:border-[var(--paper-strong)] hover:text-[var(--ink-primary)] transition-colors"
-          >
-            + 补记一根
-          </button>
-        </div>
 
         {/* Live Today's Log Feed + Claude.ai-Style Bottom Preferences Anchor */}
         <div className="mt-auto space-y-4 border-t border-[var(--paper-hairline)] pt-5">
