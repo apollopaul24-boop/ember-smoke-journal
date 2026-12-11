@@ -1,6 +1,15 @@
 export type BurnMode = 'ritual' | 'live';
 export type NavTab = 'stage' | 'rhythm' | 'pack';
 export type StagePhase = 'idle' | 'charging' | 'burning' | 'resting';
+export type ThemePreference = 'light' | 'dark' | 'system';
+export type ResolvedTheme = 'light' | 'dark';
+
+export interface ActiveBurnSession {
+  startedAtMs: number;
+  mode: BurnMode;
+  targetDurationSec: number;
+  puffBoostProgress: number;
+}
 
 export interface PackPreset {
   id: string;
@@ -34,6 +43,7 @@ export interface EmberSettings {
   activePackId: string;
   customTags: string[];
   reducedBoil: boolean;
+  theme: ThemePreference;
 }
 
 export interface EmberBackupPayload {

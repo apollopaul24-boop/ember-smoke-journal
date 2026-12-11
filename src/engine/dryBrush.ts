@@ -177,33 +177,35 @@ export function drawInkTick(
   y1: number,
   width = 5.4,
   seed = 77,
-  alpha = 0.94
+  alpha = 0.94,
+  color = '#141413'
 ): void {
   const r = mulberry32(seed);
   const mx = (x0 + x1) / 2 + (r() - 0.5) * 4.5;
   const my = (y0 + y1) / 2 + (r() - 0.5) * 4.5;
   const pts = sampleCubic([x0, y0], [mx, my], [mx, my], [x1, y1], 12);
-  drawDryBrushStroke(ctx, pts, { width, seed, taperEnd: 0.35, alpha, bristles: 6 });
+  drawDryBrushStroke(ctx, pts, { width, seed, taperEnd: 0.35, alpha, color, bristles: 6 });
 }
 
 /**
  * Seamless tapering multi-bristle dry-brush calligraphy ribbon with zero segment joints.
- * Renders a single continuous fading gradient path per bristle + tapered core polygon.
+ * Supports both daylight charcoal ink and dark-mode luminous alabaster smoke.
  */
 export function drawContinuousSmokeRibbon(
   ctx: CanvasRenderingContext2D,
   pts: Vec2[],
   baseWidth: number,
   seed: number,
-  baseAlpha = 0.94
+  baseAlpha = 0.94,
+  inkRgb: [number, number, number] = [20, 20, 19]
 ): void {
   if (pts.length < 4) return;
   const n = pts.length;
   const startY = pts[0][1];
   const endY = pts[n - 1][1];
   const rand = mulberry32(seed);
+  const [r, g, bCol] = inkRgb;
 
-  // Compute smooth unit normals along the ribbon
   const normals: Vec2[] = [];
   for (let i = 0; i < n; i++) {
     const prev = pts[i > 0 ? i - 1 : 0];
@@ -218,12 +220,10 @@ export function drawContinuousSmokeRibbon(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // 1. Tapered calligraphy core ribbon shape (smooth width decay, zero chunk overlap)
   const leftEdge: Vec2[] = [];
   const rightEdge: Vec2[] = [];
   for (let i = 0; i < n; i++) {
     const u = i / (n - 1);
-    // Natural brush pressure: slight swell near lower curl, tapering gracefully to fine wisp
     const pressure =
       u < 0.08 ? 0.55 + (u / 0.08) * 0.45 : Math.pow(1 - u, 0.72) * (0.92 + Math.sin(u * 9) * 0.14);
     const half = Math.max(0.5, baseWidth * 0.46 * pressure);
@@ -233,10 +233,10 @@ export function drawContinuousSmokeRibbon(
   }
 
   const coreGrad = ctx.createLinearGradient(0, startY, 0, endY);
-  coreGrad.addColorStop(0, `rgba(20, 20, 19, ${baseAlpha * 0.92})`);
-  coreGrad.addColorStop(0.45, `rgba(20, 20, 19, ${baseAlpha * 0.76})`);
-  coreGrad.addColorStop(0.78, `rgba(31, 30, 29, ${baseAlpha * 0.38})`);
-  coreGrad.addColorStop(1, 'rgba(31, 30, 29, 0)');
+  coreGrad.addColorStop(0, `rgba(${r}, ${g}, ${bCol}, ${baseAlpha * 0.92})`);
+  coreGrad.addColorStop(0.45, `rgba(${r}, ${g}, ${bCol}, ${baseAlpha * 0.76})`);
+  coreGrad.addColorStop(0.78, `rgba(${r}, ${g}, ${bCol}, ${baseAlpha * 0.38})`);
+  coreGrad.addColorStop(1, `rgba(${r}, ${g}, ${bCol}, 0)`);
 
   ctx.beginPath();
   ctx.moveTo(leftEdge[0][0], leftEdge[0][1]);
@@ -246,16 +246,15 @@ export function drawContinuousSmokeRibbon(
   ctx.fillStyle = coreGrad;
   ctx.fill();
 
-  // 2. Seamless dry-brush outer bristle strands running continuously end-to-end
   const bristles = 6;
   for (let b = 0; b < bristles; b++) {
     const frac = b / (bristles - 1) - 0.5;
     const strandAlpha = Math.abs(frac) > 0.3 ? baseAlpha * 0.42 : baseAlpha * 0.58;
     const strandGrad = ctx.createLinearGradient(0, startY, 0, endY);
-    strandGrad.addColorStop(0, `rgba(20, 20, 19, ${strandAlpha})`);
-    strandGrad.addColorStop(0.55, `rgba(20, 20, 19, ${strandAlpha * 0.72})`);
-    strandGrad.addColorStop(0.88, `rgba(31, 30, 29, ${strandAlpha * 0.22})`);
-    strandGrad.addColorStop(1, 'rgba(31, 30, 29, 0)');
+    strandGrad.addColorStop(0, `rgba(${r}, ${g}, ${bCol}, ${strandAlpha})`);
+    strandGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${bCol}, ${strandAlpha * 0.72})`);
+    strandGrad.addColorStop(0.88, `rgba(${r}, ${g}, ${bCol}, ${strandAlpha * 0.22})`);
+    strandGrad.addColorStop(1, `rgba(${r}, ${g}, ${bCol}, 0)`);
 
     ctx.strokeStyle = strandGrad;
     ctx.lineWidth = Math.max(0.9, baseWidth * (Math.abs(frac) > 0.3 ? 0.14 : 0.2));

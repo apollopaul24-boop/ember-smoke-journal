@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Plus, RotateCcw } from 'lucide-react';
-import type { BurnMode, EmberSettings, SmokeEntry, StagePhase } from '../types/ember';
+import type {
+  ActiveBurnSession,
+  BurnMode,
+  EmberSettings,
+  ResolvedTheme,
+  SmokeEntry,
+  StagePhase,
+} from '../types/ember';
 import {
   DEFAULT_CONTEXT_TAGS,
   computeSinceLastMs,
+  evaluateActiveBurnSession,
   formatDurationChinese,
   formatDurationClock,
   formatDurationCompact,
@@ -13,11 +21,53 @@ import {
 import { renderBurnStage, spawnAshBurst, type BurnCanvasState } from '../engine/burnCanvas';
 import { soundEngine } from '../engine/soundEngine';
 
+const ACTIVE_BURN_STORAGE_KEY = 'ember_active_burn_v1';
+const CHARGE_DURATION_MS = 560;
+const RITUAL_DURATION_SEC = 2.8;
+
+function loadPersistedSession(): ActiveBurnSession | null {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_BURN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveBurnSession>;
+    if (
+      typeof parsed.startedAtMs === 'number' &&
+      Number.isFinite(parsed.startedAtMs) &&
+      typeof parsed.targetDurationSec === 'number' &&
+      parsed.targetDurationSec > 0 &&
+      (parsed.mode === 'live' || parsed.mode === 'ritual')
+    ) {
+      return {
+        startedAtMs: parsed.startedAtMs,
+        mode: parsed.mode,
+        targetDurationSec: parsed.targetDurationSec,
+        puffBoostProgress: typeof parsed.puffBoostProgress === 'number' ? parsed.puffBoostProgress : 0,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function savePersistedSession(session: ActiveBurnSession | null) {
+  try {
+    if (!session) {
+      window.localStorage.removeItem(ACTIVE_BURN_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(ACTIVE_BURN_STORAGE_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
 interface StageViewProps {
   entries: SmokeEntry[];
   todayEntries: SmokeEntry[];
   settings: EmberSettings;
-  onLogComplete: (params: { durationSec: number; mode: BurnMode }) => SmokeEntry;
+  resolvedTheme: ResolvedTheme;
+  onLogComplete: (params: { durationSec: number; mode: BurnMode; timestamp?: number }) => SmokeEntry;
   onUpdateTag: (id: string, tag: string | undefined) => void;
   onUndoEntry: (id: string) => void;
   onAddCustomTag: (tag: string) => void;
@@ -25,13 +75,11 @@ interface StageViewProps {
   onOpenRhythm: () => void;
 }
 
-const CHARGE_DURATION_MS = 560;
-const RITUAL_DURATION_SEC = 2.8;
-
 export function StageView({
   entries,
   todayEntries,
   settings,
+  resolvedTheme,
   onLogComplete,
   onUpdateTag,
   onUndoEntry,
@@ -55,13 +103,14 @@ export function StageView({
   const canvasSizeRef = useRef({ w: 340, h: 360 });
   const dragOriginXRef = useRef<number | null>(null);
   const lastAutoAshMarkRef = useRef(0);
-  const burnStartMsRef = useRef<number>(0);
+  const activeSessionRef = useRef<ActiveBurnSession | null>(null);
   const chargeStartMsRef = useRef<number | null>(null);
   const isChargingRef = useRef(false);
   const burnCompletedRef = useRef(false);
 
   const engineRef = useRef<BurnCanvasState>({
     phase: 'idle',
+    theme: resolvedTheme,
     chargeProgress: 0,
     burnProgress: 0,
     puffEnergy: 0,
@@ -74,14 +123,12 @@ export function StageView({
     restElapsedSec: 0,
   });
 
-  // Keep burnMode synced when user changes defaultMode in settings while idle
   useEffect(() => {
     if (phase === 'idle') {
       setBurnMode(settings.defaultMode);
     }
   }, [settings.defaultMode, phase]);
 
-  // Observe system prefers-reduced-motion
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -91,19 +138,29 @@ export function StageView({
     return () => mq.removeEventListener('change', handler);
   }, []);
 
-  // Live clock tick every 15s for the warm greeting interval
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 15000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Sync flags into mutable animation state ref
   useEffect(() => {
     engineRef.current.phase = phase;
+    engineRef.current.theme = resolvedTheme;
     engineRef.current.reducedMotion = prefersReducedMotion || settings.reducedBoil;
-  }, [phase, prefersReducedMotion, settings.reducedBoil]);
+  }, [phase, resolvedTheme, prefersReducedMotion, settings.reducedBoil]);
 
-  // Countdown for the 3-second gentle Undo cue
+  // Update browser tab title during live burn so switching tabs still shows live count
+  useEffect(() => {
+    if (phase === 'burning' && burnMode === 'live') {
+      document.title = `${formatDurationClock(burnElapsedSec)} · Ember`;
+    } else {
+      document.title = 'Ember · 余烬节律';
+    }
+    return () => {
+      document.title = 'Ember · 余烬节律';
+    };
+  }, [phase, burnMode, burnElapsedSec]);
+
   useEffect(() => {
     if (phase !== 'resting' || !lastLoggedEntry) {
       setUndoSecondsLeft(0);
@@ -116,32 +173,99 @@ export function StageView({
     return () => window.clearInterval(id);
   }, [phase, lastLoggedEntry]);
 
-  // Keep lastLoggedEntry fresh if tag gets updated
   const currentRestEntry = useMemo(() => {
     if (!lastLoggedEntry) return null;
     return entries.find((e) => e.id === lastLoggedEntry.id) ?? lastLoggedEntry;
   }, [entries, lastLoggedEntry]);
 
   const finishBurn = useCallback(
-    (forcedElapsedSec?: number) => {
+    (opts?: { durationSec?: number; timestamp?: number; mode?: BurnMode; silent?: boolean }) => {
       if (burnCompletedRef.current) return;
       burnCompletedRef.current = true;
-      soundEngine.playStubOut();
-      const elapsed =
-        forcedElapsedSec ??
-        Math.max(
-          burnMode === 'ritual' ? Math.round(RITUAL_DURATION_SEC) : 1,
-          Math.round((performance.now() - burnStartMsRef.current) / 1000)
-        );
-      const created = onLogComplete({ durationSec: elapsed, mode: burnMode });
+      const session = activeSessionRef.current;
+      activeSessionRef.current = null;
+      savePersistedSession(null);
+
+      if (!opts?.silent) {
+        soundEngine.playStubOut();
+      }
+
+      const finalMode = opts?.mode ?? session?.mode ?? burnMode;
+      const fallbackElapsed = session
+        ? Math.max(1, Math.round((Date.now() - session.startedAtMs) / 1000))
+        : finalMode === 'ritual'
+          ? Math.round(RITUAL_DURATION_SEC)
+          : 1;
+
+      const created = onLogComplete({
+        durationSec: opts?.durationSec ?? fallbackElapsed,
+        mode: finalMode,
+        timestamp: opts?.timestamp ?? Date.now(),
+      });
       setLastLoggedEntry(created);
       engineRef.current.restElapsedSec = 0;
       engineRef.current.burnProgress = 1;
+      engineRef.current.phase = 'resting';
       setPhase('resting');
       setNowMs(Date.now());
     },
     [burnMode, onLogComplete]
   );
+
+  // Sync wall-clock burn state immediately on mount AND whenever returning from mobile background / screen lock
+  const syncFromWallClock = useCallback(() => {
+    const session = activeSessionRef.current ?? loadPersistedSession();
+    if (!session) return;
+
+    activeSessionRef.current = session;
+    const status = evaluateActiveBurnSession(session, Date.now());
+    setBurnMode(session.mode);
+
+    if (status.isFinished) {
+      finishBurn({
+        durationSec: status.finalDurationSec,
+        timestamp: status.completedTimestamp,
+        mode: session.mode,
+        silent: true,
+      });
+      return;
+    }
+
+    burnCompletedRef.current = false;
+    engineRef.current.phase = 'burning';
+    engineRef.current.burnProgress = Math.max(0.04, status.progress);
+    setBurnElapsedSec(Math.floor(status.elapsedSec));
+    setPhase('burning');
+  }, [finishBurn]);
+
+  // Recover any active live burn session if the app/PWA was closed or reloaded while running
+  useEffect(() => {
+    const restored = loadPersistedSession();
+    if (restored) {
+      activeSessionRef.current = restored;
+      syncFromWallClock();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-sync instantly when returning from background tab / locked screen
+  useEffect(() => {
+    const onResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      setNowMs(Date.now());
+      if (activeSessionRef.current) {
+        syncFromWallClock();
+      }
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    window.addEventListener('pageshow', onResume);
+    return () => {
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+      window.removeEventListener('pageshow', onResume);
+    };
+  }, [syncFromWallClock]);
 
   const startBurn = useCallback(() => {
     burnCompletedRef.current = false;
@@ -150,7 +274,17 @@ export function StageView({
     setChargeRatio(0);
     setBurnElapsedSec(0);
     lastAutoAshMarkRef.current = 0;
-    burnStartMsRef.current = performance.now();
+
+    const targetDurationSec = burnMode === 'ritual' ? RITUAL_DURATION_SEC : settings.liveDurationMin * 60;
+    const session: ActiveBurnSession = {
+      startedAtMs: Date.now(),
+      mode: burnMode,
+      targetDurationSec,
+      puffBoostProgress: 0,
+    };
+    activeSessionRef.current = session;
+    // Persist live sessions (and ritual sessions) so backgrounding or tab reload never loses timing
+    savePersistedSession(session);
 
     const eng = engineRef.current;
     eng.phase = 'burning';
@@ -161,17 +295,21 @@ export function StageView({
     eng.puffWaves = [{ age: 0, strength: 1 }];
     soundEngine.playIgniteSpark();
     setPhase('burning');
-  }, []);
+  }, [burnMode, settings.liveDurationMin]);
 
   const triggerPuff = useCallback(() => {
     if (engineRef.current.phase !== 'burning') return;
     soundEngine.playPuffCrackle();
     engineRef.current.puffEnergy = 1;
     engineRef.current.puffWaves.push({ age: 0, strength: 1.0 });
-    if (burnMode === 'live') {
-      engineRef.current.burnProgress = Math.min(0.96, engineRef.current.burnProgress + 0.032);
+    if (activeSessionRef.current && activeSessionRef.current.mode === 'live') {
+      activeSessionRef.current = {
+        ...activeSessionRef.current,
+        puffBoostProgress: Math.min(0.92, activeSessionRef.current.puffBoostProgress + 0.032),
+      };
+      savePersistedSession(activeSessionRef.current);
     }
-  }, [burnMode]);
+  }, []);
 
   const triggerAshFlick = useCallback(() => {
     if (engineRef.current.phase !== 'burning') return;
@@ -182,7 +320,6 @@ export function StageView({
     engineRef.current.ashParticles.push(...burst);
   }, []);
 
-  // Optional subtle phone shake to flick ash while in Live Burn mode
   useEffect(() => {
     if (phase !== 'burning' || typeof window === 'undefined' || !('DeviceMotionEvent' in window)) return;
     let lastShakeMs = 0;
@@ -200,7 +337,6 @@ export function StageView({
     return () => window.removeEventListener('devicemotion', onMotion);
   }, [phase, triggerAshFlick]);
 
-  // ResizeObserver keeps Canvas crisp at devicePixelRatio
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
@@ -221,22 +357,21 @@ export function StageView({
     return () => ro.disconnect();
   }, [phase]);
 
-  // Main 60fps Canvas Loop (Silk Physics + 7Hz Line Boil)
+  // Main 60fps Canvas Loop driven by true Date.now() wall-clock for active burning
   useEffect(() => {
     let rafId = 0;
     let lastFrameMs = performance.now();
     let lastClockSec = -1;
 
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - lastFrameMs) / 1000);
-      lastFrameMs = now;
+    const tick = (nowPerf: number) => {
+      const dt = Math.min(0.05, (nowPerf - lastFrameMs) / 1000);
+      lastFrameMs = nowPerf;
 
       const eng = engineRef.current;
       eng.timeSec += dt;
 
-      // 1. Charge-to-ignite progression
       if (isChargingRef.current && chargeStartMsRef.current !== null) {
-        const ratio = Math.min(1, (now - chargeStartMsRef.current) / CHARGE_DURATION_MS);
+        const ratio = Math.min(1, (nowPerf - chargeStartMsRef.current) / CHARGE_DURATION_MS);
         eng.chargeProgress = ratio;
         setChargeRatio(ratio);
         if (ratio >= 1) {
@@ -247,20 +382,16 @@ export function StageView({
         setChargeRatio(eng.chargeProgress);
       }
 
-      // 2. Active burn progression, smoke waves, recoil damping, gravity ash
-      if (eng.phase === 'burning') {
-        const elapsedSec = (now - burnStartMsRef.current) / 1000;
-        const wholeSec = Math.floor(elapsedSec);
+      if (eng.phase === 'burning' && activeSessionRef.current) {
+        const status = evaluateActiveBurnSession(activeSessionRef.current, Date.now());
+        const wholeSec = Math.floor(status.elapsedSec);
         if (wholeSec !== lastClockSec) {
           lastClockSec = wholeSec;
           setBurnElapsedSec(wholeSec);
         }
 
-        const totalTargetSec = burnMode === 'ritual' ? RITUAL_DURATION_SEC : settings.liveDurationMin * 60;
-        const timeProg = Math.min(1, elapsedSec / totalTargetSec);
-        eng.burnProgress = Math.max(eng.burnProgress, timeProg);
+        eng.burnProgress = Math.max(0.04, status.progress);
 
-        // Auto micro ash drops at 38% and 74% during ritual so user always sees gravity ash!
         if (
           (eng.burnProgress > 0.38 && lastAutoAshMarkRef.current < 1) ||
           (eng.burnProgress > 0.74 && lastAutoAshMarkRef.current < 2)
@@ -270,14 +401,17 @@ export function StageView({
           eng.ashParticles.push(...spawnAshBurst(w, h, eng.burnProgress, 3));
         }
 
-        if (eng.burnProgress >= 0.995) {
-          finishBurn(burnMode === 'ritual' ? Math.round(RITUAL_DURATION_SEC) : Math.round(elapsedSec));
+        if (status.isFinished) {
+          finishBurn({
+            durationSec: status.finalDurationSec,
+            timestamp: status.completedTimestamp,
+            mode: activeSessionRef.current.mode,
+          });
         }
       } else if (eng.phase === 'resting') {
         eng.restElapsedSec += dt;
       }
 
-      // Smooth physical decays
       eng.puffEnergy = Math.max(0, eng.puffEnergy - dt * 1.45);
       eng.shakeOffset *= Math.pow(0.001, dt);
       if (Math.abs(eng.shakeOffset) < 0.08) eng.shakeOffset = 0;
@@ -286,7 +420,6 @@ export function StageView({
         if (Math.abs(eng.windBias) < 0.005) eng.windBias = 0;
       }
 
-      // Update puff waves travelling up the continuous ink ribbon
       for (let i = eng.puffWaves.length - 1; i >= 0; i--) {
         eng.puffWaves[i].age += dt;
         eng.puffWaves[i].strength *= Math.pow(0.45, dt);
@@ -295,11 +428,10 @@ export function StageView({
         }
       }
 
-      // Update falling gravity ash dashes
       const { h } = canvasSizeRef.current;
       for (let i = eng.ashParticles.length - 1; i >= 0; i--) {
         const p = eng.ashParticles[i];
-        p.vy += 175 * dt; // soft paper-ash gravity
+        p.vy += 175 * dt;
         p.vx *= Math.pow(0.42, dt);
         p.x += (p.vx + eng.windBias * 28) * dt;
         p.y += p.vy * dt;
@@ -310,7 +442,6 @@ export function StageView({
         }
       }
 
-      // Render frame
       const canvas = canvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext('2d');
@@ -329,9 +460,8 @@ export function StageView({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [burnMode, finishBurn, settings.liveDurationMin, startBurn]);
+  }, [finishBurn, startBurn]);
 
-  // Press-and-hold handlers (works seamlessly on both desktop mouse & mobile touch)
   const beginCharge = useCallback(() => {
     if (phase !== 'idle') return;
     soundEngine.playAshTap();
@@ -349,7 +479,6 @@ export function StageView({
     }
   }, []);
 
-  // Pointer interactions directly on the A2 art stage
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (phase === 'idle') {
       beginCharge();
@@ -401,7 +530,10 @@ export function StageView({
   const todayCount = todayEntries.length;
   const isOverQuota = todayCount > settings.dailyQuota;
   const allTags = useMemo(
-    () => [...DEFAULT_CONTEXT_TAGS, ...settings.customTags.filter((t) => !(DEFAULT_CONTEXT_TAGS as readonly string[]).includes(t))],
+    () => [
+      ...DEFAULT_CONTEXT_TAGS,
+      ...settings.customTags.filter((t) => !(DEFAULT_CONTEXT_TAGS as readonly string[]).includes(t)),
+    ],
     [settings.customTags]
   );
 
@@ -412,9 +544,15 @@ export function StageView({
         ? 'h-[268px] sm:h-[300px]'
         : 'h-[322px] sm:h-[364px]';
 
+  const stageBgStyle =
+    phase === 'idle' || phase === 'charging'
+      ? 'var(--clay-dusty)'
+      : phase === 'burning'
+        ? 'var(--paper-oatmeal)'
+        : 'var(--clay-blush)';
+
   return (
     <div className="flex flex-col w-full">
-      {/* TOP EDITORIAL HEADER — adapts cleanly between Idle, Burning, and Resting */}
       <AnimatePresence mode="wait">
         {phase === 'idle' || phase === 'charging' ? (
           <motion.div
@@ -425,29 +563,30 @@ export function StageView({
             transition={{ duration: 0.22 }}
             className="mb-4 sm:mb-5"
           >
-            <h1 className="font-editorial text-[25px] sm:text-[30px] leading-[1.32] font-medium tracking-[-0.015em] text-[#1F1E1D]">
+            <h1 className="font-editorial text-[25px] sm:text-[30px] leading-[1.32] font-medium tracking-[-0.015em] text-[var(--ink-primary)]">
               {greeting}，
               <br />
               {sinceLastMs !== null ? (
                 <>
                   距上一根已过{' '}
-                  <span className="tabular-nums text-[#1F1E1D]">{formatDurationCompact(sinceLastMs)}</span>
+                  <span className="tabular-nums text-[var(--ink-primary)]">
+                    {formatDurationCompact(sinceLastMs)}
+                  </span>
                 </>
               ) : (
                 <span>此刻很安静</span>
               )}
             </h1>
             <div className="mt-2.5 flex items-center justify-between gap-3">
-              <p className="text-[12.5px] text-[#8C867C]">
+              <p className="text-[12.5px] text-[var(--ink-muted)]">
                 {isOverQuota
                   ? `今日已达 ${todayCount} / ${settings.dailyQuota} 支 · 下一根不妨多停片刻`
                   : sinceLastMs === null
                     ? '长按画布或下方按钮，开启一次克制记录'
                     : `建议间隔 ${settings.targetIntervalMin} 分钟 · 慢慢拉长节奏`}
               </p>
-              {/* Dual-Speed Mode Quick Switch */}
               <div
-                className="inline-flex shrink-0 items-center rounded-full bg-[#F2EFE9] p-0.5 text-[11px]"
+                className="inline-flex shrink-0 items-center rounded-full bg-[var(--paper-recessed)] p-0.5 text-[11px]"
                 role="group"
                 aria-label="燃烧模式切换"
               >
@@ -459,8 +598,8 @@ export function StageView({
                   }}
                   className={`whitespace-nowrap rounded-full px-2.5 py-1 transition-colors ${
                     burnMode === 'ritual'
-                      ? 'bg-white text-[#1F1E1D] font-medium shadow-[0_1px_2px_rgba(31,30,29,0.06)]'
-                      : 'text-[#8C867C] hover:text-[#1F1E1D]'
+                      ? 'bg-[var(--paper-surface)] text-[var(--ink-primary)] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
                   微仪式
@@ -473,8 +612,8 @@ export function StageView({
                   }}
                   className={`whitespace-nowrap rounded-full px-2.5 py-1 transition-colors ${
                     burnMode === 'live'
-                      ? 'bg-white text-[#1F1E1D] font-medium shadow-[0_1px_2px_rgba(31,30,29,0.06)]'
-                      : 'text-[#8C867C] hover:text-[#1F1E1D]'
+                      ? 'bg-[var(--paper-surface)] text-[var(--ink-primary)] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
                   陪抽
@@ -491,11 +630,11 @@ export function StageView({
             transition={{ duration: 0.22 }}
             className="mb-3 flex items-center justify-between px-0.5"
           >
-            <div className="flex items-center gap-2 text-[14px] font-medium text-[#1F1E1D]">
-              <span className="inline-block h-2 w-2 rounded-full bg-[#D97757] animate-pulse" />
-              <span>{burnMode === 'live' ? '燃 · 陪抽慢燃' : '燃 · 慢燃微仪式'}</span>
+            <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--ink-primary)]">
+              <span className="inline-block h-2 w-2 rounded-full bg-[var(--clay-primary)] animate-pulse" />
+              <span>{burnMode === 'live' ? '点燃 · 陪抽慢燃中（支持后台计时）' : '点燃 · 慢燃微仪式'}</span>
             </div>
-            <div className="tabular-nums text-[15px] font-medium text-[#1F1E1D]">
+            <div className="tabular-nums text-[15px] font-medium text-[var(--ink-primary)]">
               {formatDurationClock(burnElapsedSec)}
             </div>
           </motion.div>
@@ -507,11 +646,11 @@ export function StageView({
             exit={{ opacity: 0 }}
             className="mb-2.5 flex items-center justify-between px-0.5"
           >
-            <span className="text-[12.5px] text-[#8C867C]">余韵已落定</span>
+            <span className="text-[12.5px] text-[var(--ink-muted)]">余韵已落定</span>
             <button
               type="button"
               onClick={handleReturnIdle}
-              className="whitespace-nowrap text-[12.5px] font-medium text-[#5C5852] hover:text-[#1F1E1D] transition-colors"
+              className="whitespace-nowrap text-[12.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors"
             >
               返回主舞台
             </button>
@@ -519,7 +658,7 @@ export function StageView({
         )}
       </AnimatePresence>
 
-      {/* CENTRAL ANTHROPIC FLAT MATTE ART TILE STAGE (Live 60fps Canvas 2D) */}
+      {/* CENTRAL ANTHROPIC FLAT MATTE ART TILE STAGE */}
       <motion.div
         layout
         transition={{ type: 'spring', stiffness: 260, damping: 28 }}
@@ -537,28 +676,23 @@ export function StageView({
               ? '余烬归档画布'
               : '待燃画布：长按点燃'
         }
-        className={`relative w-full overflow-hidden rounded-[24px] select-none touch-none transition-[height] duration-300 ${stageHeightClass} ${
-          phase === 'idle' || phase === 'charging'
-            ? 'bg-[#D88469] cursor-pointer'
-            : phase === 'burning'
-              ? 'bg-[#F1EDE4] cursor-pointer'
-              : 'bg-[#E3BEB2]'
+        style={{ backgroundColor: stageBgStyle }}
+        className={`relative w-full overflow-hidden rounded-[24px] select-none touch-none transition-[height,background-color] duration-300 ${stageHeightClass} ${
+          phase === 'resting' ? '' : 'cursor-pointer'
         }`}
       >
         <canvas ref={canvasRef} className="block h-full w-full" />
 
-        {/* Subtle tactile hint inside canvas corner only when burning */}
         {phase === 'burning' && (
           <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center">
-            <span className="rounded-full bg-[#FAF9F5]/80 px-3 py-1 text-[11px] text-[#5C5852]">
+            <span className="rounded-full bg-[var(--paper-canvas)]/80 px-3 py-1 text-[11px] text-[var(--ink-secondary)]">
               轻点画布深吸 · 左右轻滑拂烟
             </span>
           </div>
         )}
 
-        {/* Charging progress whisper bar along bottom edge of dusty terracotta tile */}
         {chargeRatio > 0.01 && (phase === 'idle' || phase === 'charging') && (
-          <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-1.5 bg-[#141413]/12">
+          <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-1.5 bg-[#141413]/15">
             <div
               className="h-full bg-[#141413] transition-none"
               style={{ width: `${Math.round(chargeRatio * 100)}%` }}
@@ -567,7 +701,6 @@ export function StageView({
         )}
       </motion.div>
 
-      {/* BOTTOM ACTION AREA — switches cleanly by phase */}
       <AnimatePresence mode="wait">
         {phase === 'idle' || phase === 'charging' ? (
           <motion.div
@@ -578,21 +711,19 @@ export function StageView({
             transition={{ duration: 0.2 }}
             className="mt-4 flex items-center gap-3"
           >
-            {/* Concept A2 Matte Sage Quota Pill */}
             <button
               type="button"
               onClick={onOpenRhythm}
               className={`whitespace-nowrap flex h-12 shrink-0 items-center justify-center rounded-full px-5 text-[14px] font-medium tabular-nums transition-colors ${
                 isOverQuota
-                  ? 'bg-[#FAF0EB] text-[#A84E30] border border-[#E8C3B3]'
-                  : 'bg-[#C9D2C4] text-[#1F1E1D] hover:bg-[#BEC9B8]'
+                  ? 'bg-[var(--clay-tint)] text-[var(--clay-deep)] border border-[var(--clay-border)]'
+                  : 'bg-[var(--earth-sage)] text-[var(--ink-primary)] hover:bg-[var(--earth-sage-hover)]'
               }`}
-              title="查看今日节律"
+              title="查看今日踪迹"
             >
               今日 {todayCount} / {settings.dailyQuota}
             </button>
 
-            {/* Concept A2 Solid Charcoal Hold-to-Light Pill */}
             <button
               type="button"
               onPointerDown={beginCharge}
@@ -605,11 +736,10 @@ export function StageView({
                   startBurn();
                 }
               }}
-              className="relative flex h-12 flex-1 items-center justify-center overflow-hidden rounded-full bg-[#1F1E1D] px-6 text-[14.5px] font-medium tracking-[0.02em] text-[#FAF9F5] active:scale-[0.985] transition-transform"
+              className="relative flex h-12 flex-1 items-center justify-center overflow-hidden rounded-full bg-[var(--cta-bg)] px-6 text-[14.5px] font-medium tracking-[0.02em] text-[var(--cta-ink)] active:scale-[0.985] transition-transform"
             >
-              {/* Smooth matte terracotta charge fill */}
               <span
-                className="pointer-events-none absolute inset-y-0 left-0 bg-[#D97757]"
+                className="pointer-events-none absolute inset-y-0 left-0 bg-[var(--clay-primary)]"
                 style={{ width: `${Math.round(chargeRatio * 100)}%` }}
               />
               <span className="relative z-10 whitespace-nowrap">
@@ -624,27 +754,27 @@ export function StageView({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.2 }}
-            className="mt-4 flex items-center gap-2.5 rounded-full border border-[#E6E1D6] bg-white p-1.5"
+            className="mt-4 flex items-center gap-2.5 rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] p-1.5"
           >
             <button
               type="button"
               onClick={triggerPuff}
-              className="whitespace-nowrap flex-1 rounded-full py-2.5 text-[13.5px] font-medium text-[#1F1E1D] hover:bg-[#F2EFE9] active:scale-[0.98] transition"
+              className="whitespace-nowrap flex-1 rounded-full py-2.5 text-[13.5px] font-medium text-[var(--ink-primary)] hover:bg-[var(--paper-recessed)] active:scale-[0.98] transition"
             >
               轻点深吸
             </button>
-            <span className="h-4 w-px bg-[#E6E1D6]" aria-hidden="true" />
+            <span className="h-4 w-px bg-[var(--paper-hairline)]" aria-hidden="true" />
             <button
               type="button"
               onClick={triggerAshFlick}
-              className="whitespace-nowrap flex-1 rounded-full py-2.5 text-[13.5px] font-medium text-[#5C5852] hover:bg-[#F2EFE9] active:scale-[0.98] transition"
+              className="whitespace-nowrap flex-1 rounded-full py-2.5 text-[13.5px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--paper-recessed)] active:scale-[0.98] transition"
             >
               轻触抖灰
             </button>
             <button
               type="button"
               onClick={() => finishBurn()}
-              className="whitespace-nowrap rounded-full bg-[#D97757] px-5 py-2.5 text-[13.5px] font-medium text-[#FAF9F5] hover:bg-[#C15F3C] active:scale-[0.98] transition"
+              className="whitespace-nowrap rounded-full bg-[var(--clay-primary)] px-5 py-2.5 text-[13.5px] font-medium text-[#FAF9F5] hover:bg-[var(--clay-hover)] active:scale-[0.98] transition"
             >
               摁灭
             </button>
@@ -656,16 +786,16 @@ export function StageView({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-            className="mt-3.5 rounded-[20px] border border-[#E6E1D6] bg-white p-4 sm:p-5"
+            className="mt-3.5 rounded-[20px] border border-[var(--paper-hairline)] bg-[var(--paper-surface)] p-4 sm:p-5"
           >
             <div className="flex items-baseline justify-between gap-2">
-              <h2 className="font-editorial text-[19px] font-medium text-[#1F1E1D]">
+              <h2 className="font-editorial text-[19px] font-medium text-[var(--ink-primary)]">
                 慢一点，已记下第 {todayCount} 支
               </h2>
               <button
                 type="button"
                 onClick={handleUndo}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-[12.5px] text-[#8C867C] hover:text-[#B5453A] transition-colors"
+                className="inline-flex items-center gap-1 whitespace-nowrap text-[12.5px] text-[var(--ink-muted)] hover:text-[var(--earth-error)] transition-colors"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>{undoSecondsLeft > 0 ? `${undoSecondsLeft}s 撤销` : '撤销'}</span>
@@ -673,7 +803,7 @@ export function StageView({
             </div>
 
             {currentRestEntry && (
-              <p className="mt-1 text-[12px] text-[#8C867C] tabular-nums">
+              <p className="mt-1 text-[12px] text-[var(--ink-muted)] tabular-nums">
                 {currentRestEntry.mode === 'live' ? '陪抽 ' : '微仪式 '}
                 {formatDurationChinese(currentRestEntry.durationSec)} · 尼古丁 +{currentRestEntry.nicotineMg}mg · ¥
                 {currentRestEntry.costPerStick.toFixed(1)}
@@ -693,8 +823,8 @@ export function StageView({
                     }}
                     className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12.5px] transition-colors ${
                       selected
-                        ? 'border border-[#E8C3B3] bg-[#FAF0EB] font-medium text-[#C15F3C]'
-                        : 'border border-transparent bg-[#F2EFE9] text-[#5C5852] hover:bg-[#EBE7DF]'
+                        ? 'border border-[var(--clay-border)] bg-[var(--clay-tint)] font-medium text-[var(--clay-deep)]'
+                        : 'border border-transparent bg-[var(--paper-recessed)] text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)]'
                     }`}
                   >
                     {tag}
@@ -706,7 +836,7 @@ export function StageView({
                 <button
                   type="button"
                   onClick={() => setAddingTag(true)}
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-[#D5CEC0] px-3 py-1.5 text-[12px] text-[#8C867C] hover:border-[#8C867C] hover:text-[#1F1E1D] transition-colors"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-[var(--paper-strong)] px-3 py-1.5 text-[12px] text-[var(--ink-muted)] hover:border-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors"
                 >
                   <Plus className="h-3 w-3" />
                   <span>自定义</span>
@@ -726,11 +856,11 @@ export function StageView({
                     placeholder="如：喝咖啡"
                     maxLength={8}
                     autoFocus
-                    className="w-24 rounded-full border border-[#D5CEC0] bg-[#FAF9F5] px-3 py-1 text-[12px] text-[#1F1E1D] placeholder:text-[#B5AFA4]"
+                    className="w-24 rounded-full border border-[var(--paper-strong)] bg-[var(--paper-canvas)] px-3 py-1 text-[12px] text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)]"
                   />
                   <button
                     type="submit"
-                    className="whitespace-nowrap rounded-full bg-[#1F1E1D] px-3 py-1 text-[11.5px] text-[#FAF9F5]"
+                    className="whitespace-nowrap rounded-full bg-[var(--cta-bg)] px-3 py-1 text-[11.5px] text-[var(--cta-ink)]"
                   >
                     添加
                   </button>
@@ -738,11 +868,11 @@ export function StageView({
               )}
             </div>
 
-            <div className="mt-4 flex items-center justify-end border-t border-[#E6E1D6] pt-3">
+            <div className="mt-4 flex items-center justify-end border-t border-[var(--paper-hairline)] pt-3">
               <button
                 type="button"
                 onClick={handleReturnIdle}
-                className="whitespace-nowrap rounded-full bg-[#1F1E1D] px-5 py-2 text-[13px] font-medium text-[#FAF9F5] hover:bg-[#33312F] transition-colors"
+                className="whitespace-nowrap rounded-full bg-[var(--cta-bg)] px-5 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] transition-colors"
               >
                 完成
               </button>

@@ -1,10 +1,10 @@
 /* ==========================================================================
-   Claude Humanistic Minimalist Design System — Ember Tokens
-   Warm Paper · Charcoal Ink · Terracotta Clay · Matte Earthy Editorial Blocks
+   Claude Humanistic Minimalist Design System — Ember Tokens (Day & Night)
+   Daylight Warm Parchment (#FAF9F5) ↔ Nocturne Warm Obsidian (#141413)
    ========================================================================== */
 
 :root {
-  /* Core Warm Paper Surfaces */
+  /* Core Warm Paper Surfaces (Daylight) */
   --paper-canvas: #FAF9F5;
   --paper-surface: #FFFFFF;
   --paper-sidebar: #F3EFE7;
@@ -13,6 +13,7 @@
   --paper-hover: #EBE7DF;
   --paper-hairline: #E6E1D6;
   --paper-strong: #D5CEC0;
+  --paper-nav-active: #E7E1D5;
 
   /* Warm Charcoal Ink Hierarchy */
   --ink-primary: #1F1E1D;
@@ -21,25 +22,28 @@
   --ink-muted: #8C867C;
   --ink-faint: #B5AFA4;
 
-  /* Signature Terracotta Clay & Editorial Matte Earth Tiles */
+  /* Primary Pill CTA (Charcoal in Day, Alabaster in Night) */
+  --cta-bg: #1F1E1D;
+  --cta-hover: #33312F;
+  --cta-ink: #FAF9F5;
+
+  /* Signature Terracotta Clay & Matte Earth Editorial Tiles */
   --clay-primary: #D97757;
   --clay-hover: #C15F3C;
   --clay-deep: #A84E30;
   --clay-dusty: #D88469;
   --clay-blush: #E3BEB2;
+  --clay-blush-ink: #3F3A36;
   --clay-soft: #F6E8E1;
   --clay-tint: #FAF0EB;
   --clay-border: #E8C3B3;
 
   /* Matte Earth Secondary Palette (Zero Neon) */
   --earth-sage: #C9D2C4;
+  --earth-sage-hover: #BEC9B8;
   --earth-sage-ink: #3E4C3B;
-  --earth-slate: #52738A;
-  --earth-teal: #4A7D70;
-  --earth-moss: #637B54;
-  --earth-plum: #856785;
-  --earth-cinnabar: #B85C54;
-  --earth-stone: #8A8378;
+  --earth-stone-bar: #D5CEC0;
+  --earth-stone-empty: #EBE7DF;
   --earth-error: #B5453A;
 
   /* Typography Stacks */
@@ -47,13 +51,50 @@
   --font-sans: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
 
-  /* Quiet Editorial Elevation (Zero heavy drop shadows) */
+  /* Quiet Editorial Elevation */
   --shadow-paper: 0 1px 2px rgba(31, 30, 29, 0.03), 0 6px 20px -10px rgba(31, 30, 29, 0.06);
-  --shadow-paper-hover: 0 2px 6px rgba(31, 30, 29, 0.04), 0 12px 28px -12px rgba(31, 30, 29, 0.09);
+  --backdrop-scrim: rgba(20, 20, 19, 0.35);
+}
 
-  /* Radii */
-  --radius-tile: 22px;
-  --radius-card: 20px;
-  --radius-btn: 14px;
-  --radius-pill: 9999px;
+/* Claude Dark Focus Mode — Warm Obsidian (#141413), NEVER cold blue-black or neon */
+:root[data-theme="dark"] {
+  --paper-canvas: #141413;
+  --paper-surface: #1F1E1C;
+  --paper-sidebar: #1A1917;
+  --paper-oatmeal: #1E1D1A;
+  --paper-recessed: #272522;
+  --paper-hover: #2E2B27;
+  --paper-hairline: #34312C;
+  --paper-strong: #4A463F;
+  --paper-nav-active: #2A2824;
+
+  --ink-primary: #F4F2EC;
+  --ink-brush: #F4F2EC;
+  --ink-secondary: #B4ADA2;
+  --ink-muted: #847E75;
+  --ink-faint: #635E56;
+
+  --cta-bg: #F4F2EC;
+  --cta-hover: #E5E0D6;
+  --cta-ink: #141413;
+
+  --clay-primary: #D97757;
+  --clay-hover: #E38A6C;
+  --clay-deep: #F0A389;
+  --clay-dusty: #9F5740;
+  --clay-blush: #3A2C27;
+  --clay-blush-ink: #DFD5CC;
+  --clay-soft: #2E221D;
+  --clay-tint: rgba(217, 119, 87, 0.16);
+  --clay-border: rgba(217, 119, 87, 0.44);
+
+  --earth-sage: #2A3329;
+  --earth-sage-hover: #333E32;
+  --earth-sage-ink: #C5D1C1;
+  --earth-stone-bar: #4D4841;
+  --earth-stone-empty: #24221F;
+  --earth-error: #E0786D;
+
+  --shadow-paper: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px -10px rgba(0, 0, 0, 0.45);
+  --backdrop-scrim: rgba(0, 0, 0, 0.62);
 }

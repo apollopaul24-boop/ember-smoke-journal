@@ -7,6 +7,7 @@ import {
   computeSinceLastMs,
   computeTagDistribution,
   computeTotals,
+  evaluateActiveBurnSession,
   formatDurationCompact,
   validateBackupPayload,
 } from './analytics';
@@ -130,5 +131,27 @@ describe('Ember analytics & data integrity', () => {
     });
     expect(valid).not.toBeNull();
     expect(valid!.entries).toHaveLength(1);
+  });
+
+  it('keeps live burn timer accurate across background suspension and auto-completes when elapsed', () => {
+    const startMs = new Date(2026, 11, 11, 23, 0, 0).getTime();
+    const session = {
+      startedAtMs: startMs,
+      mode: 'live' as const,
+      targetDurationSec: 300, // 5 min
+      puffBoostProgress: 0.06,
+    };
+
+    // Returning from background 2m 15s later -> resumes seamlessly at 135s
+    const mid = evaluateActiveBurnSession(session, startMs + 135_000);
+    expect(mid.isFinished).toBe(false);
+    expect(Math.floor(mid.elapsedSec)).toBe(135);
+    expect(mid.progress).toBeCloseTo(135 / 300 + 0.06, 4);
+
+    // Returning from background 8 minutes later -> auto-completes at target duration (300s)
+    const after = evaluateActiveBurnSession(session, startMs + 480_000);
+    expect(after.isFinished).toBe(true);
+    expect(after.finalDurationSec).toBe(300);
+    expect(after.completedTimestamp).toBe(startMs + 300_000);
   });
 });

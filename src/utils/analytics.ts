@@ -1,4 +1,36 @@
-import type { DayBucket, EmberBackupPayload, SmokeEntry, TagStat } from '../types/ember';
+import type { ActiveBurnSession, DayBucket, EmberBackupPayload, SmokeEntry, TagStat } from '../types/ember';
+
+/**
+ * Evaluates a persisted wall-clock burn session at any later time (e.g., after the app
+ * returns from background or mobile screen lock).
+ */
+export function evaluateActiveBurnSession(
+  session: ActiveBurnSession,
+  nowMs: number = Date.now()
+): {
+  elapsedSec: number;
+  progress: number;
+  isFinished: boolean;
+  completedTimestamp: number;
+  finalDurationSec: number;
+} {
+  const rawElapsedSec = Math.max(0, (nowMs - session.startedAtMs) / 1000);
+  const target = Math.max(1, session.targetDurationSec);
+  const progress = Math.min(1, rawElapsedSec / target + session.puffBoostProgress);
+  const isFinished = progress >= 0.995;
+  // Cap finished duration at target when completed in background; keep actual elapsed when finished early
+  const effectiveDurationSec = isFinished
+    ? Math.max(1, Math.round(Math.min(rawElapsedSec, target)))
+    : Math.max(0, Math.floor(rawElapsedSec));
+  const completedTimestamp = Math.min(nowMs, session.startedAtMs + effectiveDurationSec * 1000);
+  return {
+    elapsedSec: rawElapsedSec,
+    progress,
+    isFinished,
+    completedTimestamp,
+    finalDurationSec: effectiveDurationSec,
+  };
+}
 
 export const DEFAULT_CONTEXT_TAGS = ['饭后', '工作间隙', '压力', '社交', '放空'] as const;
 

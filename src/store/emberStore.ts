@@ -48,6 +48,7 @@ export const DEFAULT_SETTINGS: EmberSettings = {
   activePackId: DEFAULT_PACKS[0].id,
   customTags: [],
   reducedBoil: false,
+  theme: 'light',
 };
 
 interface PersistedState {

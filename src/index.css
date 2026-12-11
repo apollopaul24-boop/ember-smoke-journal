@@ -12,6 +12,7 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overscroll-behavior-y: none;
+    transition: background-color 220ms ease, color 220ms ease;
   }
 
   body {
@@ -43,7 +44,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Safe area bottom padding for mobile standalone PWA */
 .pb-safe {
   padding-bottom: max(12px, env(safe-area-inset-bottom));
 }
@@ -52,7 +52,6 @@
   padding-top: max(12px, env(safe-area-inset-top));
 }
 
-/* Subtle horizontal scrollbar hiding for compact chip strips if ever needed */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
