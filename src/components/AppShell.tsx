@@ -321,7 +321,7 @@ export function AppShell({
 
       {/* MAIN WORKSPACE */}
       <div className="flex min-h-dvh flex-1 flex-col">
-        {/* MOBILE TOP BAR (< 1024px) — Exactly 3 quiet controls on right: Appearance Orb + Backfill + Fine Sliders Settings */}
+        {/* MOBILE TOP BAR (< 1024px) — Quiet 2-control right cluster: Appearance Orb + Fine Sliders Settings */}
         <header className="pt-safe sticky top-0 z-20 bg-[var(--paper-canvas)]/95 backdrop-blur-xs transition-colors duration-200 lg:hidden">
           <div className="mx-auto flex max-w-[440px] items-center justify-between px-5 py-3">
             <button
@@ -333,7 +333,7 @@ export function AppShell({
               <EmberBrandLockup size="mobile" theme={resolvedTheme} sealColor={sealColor} />
             </button>
 
-            <div ref={mobilePopRef} className="relative flex items-center gap-1.5">
+            <div ref={mobilePopRef} className="relative flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => setPopoverOpen((o) => !o)}
@@ -348,14 +348,6 @@ export function AppShell({
                     style={{ backgroundColor: sealColor }}
                   />
                 </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenBackfill}
-                className="whitespace-nowrap rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] px-3 py-1 text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-              >
-                + 补记
               </button>
 
               <button

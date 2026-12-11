@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ember-pwa-v4';
+const CACHE_NAME = 'ember-pwa-v6';
 const CORE_ASSETS = [
   './',
   './index.html',

@@ -1,4 +1,5 @@
 import type { ResolvedTheme, StagePhase } from '../types/ember';
+import type { ExhalePlume } from './breathPhysics';
 import {
   drawContinuousSmokeRibbon,
   drawDryBrushStroke,
@@ -23,11 +24,6 @@ export interface AshParticle {
   seed: number;
 }
 
-export interface PuffWave {
-  age: number;
-  strength: number;
-}
-
 export interface BurnCanvasState {
   phase: StagePhase;
   theme: ResolvedTheme;
@@ -36,11 +32,21 @@ export interface BurnCanvasState {
   blushBg: string;
   chargeProgress: number;
   burnProgress: number;
-  puffEnergy: number;
+  /** Ember glow & heat arc expansion [0..1] (climbs on hold, cools slowly on release) */
+  emberHeat: number;
+  /** Active inhale draw depth [0..1] */
+  inhaleDepth: number;
+  /** Smoke tightening during inhale [0..1] (pulls ribbon taut/thin while drawing air in) */
+  smokeTighten: number;
+  /** Billowing exhale bloom after release [0..1] */
+  exhaleBloom: number;
+  /** High-heat organic tremor when held past saturation */
+  peakTremor: number;
+  /** Rising exhale plumes proportional to held duration */
+  exhalePlumes: ExhalePlume[];
   shakeOffset: number;
   windBias: number;
   ashParticles: AshParticle[];
-  puffWaves: PuffWave[];
   reducedMotion: boolean;
   timeSec: number;
   restElapsedSec: number;
@@ -301,7 +307,10 @@ function drawBurningStage(
 
   const t = state.timeSec;
   const prog = Math.max(0, Math.min(0.95, state.burnProgress));
-  const puff = state.puffEnergy;
+  const heat = Math.max(0, Math.min(1, state.emberHeat));
+  const tighten = Math.max(0, Math.min(1, state.smokeTighten));
+  const exhale = Math.max(0, Math.min(1, state.exhaleBloom));
+  const tremor = state.reducedMotion ? 0 : state.peakTremor;
   const hb = state.reducedMotion ? 0 : boilFrame;
 
   const inkColor = isDark ? '#F0ECE3' : '#141413';
@@ -319,53 +328,70 @@ function drawBurningStage(
   const emberX = cx;
   const emberY = topY - halfW * 0.95;
 
-  // 1. Live 60fps Continuous Fluid Smoke Curve
+  // 1. Live 60fps Continuous Fluid Smoke Curve (Taut on Inhale → Billowing Cloud on Release)
   const smokeStartY = emberY - halfW * 0.72;
   const smokeHeight = Math.max(120, smokeStartY - h * 0.08);
   const segCount = 64;
   const ribbonPts: Vec2[] = [];
   const washPts: Vec2[] = [];
+  const widthMultipliers: number[] = [];
 
-  const speed = state.reducedMotion ? 0.35 : 1.05;
+  const speed = state.reducedMotion ? 0.35 : 0.95;
+  // While inhaling, ambient sway pulls slightly taut; on exhale it loosens and expands
+  const swayScale = 1 - tighten * 0.44 + exhale * 0.16;
+
   for (let i = 0; i <= segCount; i++) {
     const u = i / segCount;
     const y = smokeStartY - u * smokeHeight;
     const envelope = Math.pow(u, 0.74);
 
-    const primaryWave = Math.sin(u * 7.2 - t * speed * 2.0) * (w * 0.19) * envelope;
-    const secondaryCurl = Math.cos(u * 12.6 - t * speed * 2.8 + 0.9) * (w * 0.056) * Math.pow(u, 1.1);
+    const primaryWave = Math.sin(u * 6.8 - t * speed * 1.85) * (w * 0.185) * envelope * swayScale;
+    const secondaryCurl =
+      Math.cos(u * 11.8 - t * speed * 2.55 + 0.9) * (w * 0.052) * Math.pow(u, 1.1) * swayScale;
 
-    let puffDisplacement = 0;
-    for (const wave of state.puffWaves) {
-      const waveCenter = wave.age * 0.52;
+    let plumeDisplacement = 0;
+    let localWidthBoost = 1;
+    for (const plume of state.exhalePlumes) {
+      if (plume.age < 0 || plume.strength <= 0.01) continue;
+      // Plume rises gracefully from the ember up through the smoke column
+      const waveCenter = Math.min(1.08, (plume.age / plume.maxAge) * 1.12);
+      const bellHalfWidth = 0.24 + (plume.age / plume.maxAge) * 0.18;
       const dist = Math.abs(u - waveCenter);
-      if (dist < 0.24) {
-        const bell = Math.cos((dist / 0.24) * (Math.PI / 2));
-        puffDisplacement += Math.sin(u * 14 - wave.age * 7) * bell * wave.strength * (w * 0.085);
+      if (dist < bellHalfWidth) {
+        const bell = Math.cos((dist / bellHalfWidth) * (Math.PI / 2));
+        const smoothBell = bell * bell;
+        plumeDisplacement +=
+          Math.sin(u * 7.6 - plume.age * 3.1 + plume.phaseOffset) *
+          smoothBell *
+          plume.strength *
+          (w * 0.115);
+        localWidthBoost += smoothBell * plume.strength * plume.widthBoost;
       }
     }
 
     const windShift = state.windBias * (w * 0.19) * Math.pow(u, 1.35);
-    const x = emberX + primaryWave + secondaryCurl + puffDisplacement + windShift;
+    const x = emberX + primaryWave + secondaryCurl + plumeDisplacement + windShift;
     ribbonPts.push([x, y]);
+    widthMultipliers.push(Math.min(2.35, localWidthBoost));
 
-    const wx = emberX + primaryWave * 0.88 - secondaryCurl * 0.65 + windShift * 1.15;
+    const wx = emberX + primaryWave * 0.88 - secondaryCurl * 0.6 + plumeDisplacement * 0.85 + windShift * 1.15;
     washPts.push([wx, y]);
   }
 
-  // 1a. Feathered sumi-ink wash veil behind ribbon
+  // 1a. Feathered sumi-ink wash veil behind ribbon (thins on inhale, blooms lushly on exhale)
   ctx.save();
   if ('filter' in ctx) {
-    ctx.filter = 'blur(11px)';
+    ctx.filter = `blur(${(11 + exhale * 5).toFixed(1)}px)`;
   }
+  const washAlphaScale = Math.max(0.5, 1 - tighten * 0.36 + exhale * 0.55);
   const washGrad = ctx.createLinearGradient(0, smokeStartY, 0, smokeStartY - smokeHeight);
   if (isDark) {
-    washGrad.addColorStop(0, `rgba(244, 242, 236, ${0.15 + puff * 0.10})`);
-    washGrad.addColorStop(0.55, `rgba(180, 173, 162, ${0.08 + puff * 0.05})`);
+    washGrad.addColorStop(0, `rgba(244, 242, 236, ${Math.min(0.34, 0.15 * washAlphaScale)})`);
+    washGrad.addColorStop(0.55, `rgba(180, 173, 162, ${Math.min(0.22, 0.09 * washAlphaScale)})`);
     washGrad.addColorStop(1, 'rgba(180, 173, 162, 0)');
   } else {
-    washGrad.addColorStop(0, `rgba(31, 30, 29, ${0.14 + puff * 0.08})`);
-    washGrad.addColorStop(0.55, `rgba(140, 134, 124, ${0.09 + puff * 0.05})`);
+    washGrad.addColorStop(0, `rgba(31, 30, 29, ${Math.min(0.28, 0.14 * washAlphaScale)})`);
+    washGrad.addColorStop(0.55, `rgba(140, 134, 124, ${Math.min(0.20, 0.09 * washAlphaScale)})`);
     washGrad.addColorStop(1, 'rgba(140, 134, 124, 0)');
   }
   ctx.beginPath();
@@ -373,12 +399,44 @@ function drawBurningStage(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.strokeStyle = washGrad;
-  ctx.lineWidth = 26 + puff * 10;
+  ctx.lineWidth = Math.max(14, 25 - tighten * 10 + exhale * 20);
   ctx.stroke();
+
+  // Rising soft ink-wash puffs centered on each active exhale plume
+  for (const plume of state.exhalePlumes) {
+    if (plume.age < 0 || plume.strength <= 0.02) continue;
+    const u = Math.max(0.03, Math.min(0.95, (plume.age / plume.maxAge) * 1.06));
+    const idx = Math.min(washPts.length - 1, Math.round(u * (washPts.length - 1)));
+    const [px, py] = washPts[idx];
+    const radius = (22 + u * 34) * (0.75 + plume.widthBoost * 0.42);
+    const puffAlpha = plume.strength * (isDark ? 0.17 : 0.13) * (1 - u * 0.55);
+    const puffGrad = ctx.createRadialGradient(px, py, radius * 0.12, px, py, radius);
+    if (isDark) {
+      puffGrad.addColorStop(0, `rgba(244, 242, 236, ${puffAlpha})`);
+      puffGrad.addColorStop(1, 'rgba(244, 242, 236, 0)');
+    } else {
+      puffGrad.addColorStop(0, `rgba(31, 30, 29, ${puffAlpha})`);
+      puffGrad.addColorStop(1, 'rgba(31, 30, 29, 0)');
+    }
+    ctx.fillStyle = puffGrad;
+    ctx.beginPath();
+    ctx.arc(px, py, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 
-  // 1b. Seamless Continuous Dry-Brush Ribbon
-  drawContinuousSmokeRibbon(ctx, ribbonPts, 9.5 + puff * 3.2, 510 + (hb % 3), isDark ? 0.86 : 0.95, inkRgb);
+  // 1b. Seamless Continuous Dry-Brush Ribbon (tight & slender during inhale; generous & lush on exhale)
+  const ribbonBaseWidth = Math.max(4.6, 9.4 - tighten * 4.4 + exhale * 4.2);
+  const ribbonAlpha = Math.min(0.98, (isDark ? 0.85 : 0.94) - tighten * 0.12 + exhale * 0.06);
+  drawContinuousSmokeRibbon(
+    ctx,
+    ribbonPts,
+    ribbonBaseWidth,
+    510 + (hb % 3),
+    ribbonAlpha,
+    inkRgb,
+    widthMultipliers
+  );
 
   // 2. Shortening unified hand-cut cigarette (white paper + yellow cork filter clipped to same silhouette)
   const filterTopY = bottomY - filterH;
@@ -394,25 +452,38 @@ function drawBurningStage(
       [cx + halfW - 1, topY + 1],
       14
     ),
-    { width: 3.4 + puff * 1.1, seed: 740 + hb, alpha: 0.78, color: '#262320', bristles: 4 }
+    { width: 3.4 + heat * 1.4, seed: 740 + hb, alpha: 0.78 + heat * 0.14, color: '#262320', bristles: 4 }
   );
 
-  // 3. Breathing Matte Terracotta Pebble Ember
-  const breathe = state.reducedMotion ? 0 : Math.sin(t * 2.6) * 0.07;
-  const emberScale = 1 + breathe + puff * 0.24;
+  // 3. Breathing Matte Terracotta Pebble Ember (stays physically warm across all themes!)
+  const breathe = state.reducedMotion ? 0 : Math.sin(t * 2.1) * 0.055;
+  const emberScale = 1 + breathe + heat * 0.42 + tremor;
 
-  // Soft warm ambient glow behind ember in Night Mode (subtle, zero neon!)
-  if (isDark) {
+  // Soft warm ambient glow behind ember (always gentle in Night Mode, subtle warm aura at deep inhale in Day Mode)
+  if (isDark || heat > 0.2) {
     ctx.save();
-    const glow = ctx.createRadialGradient(emberX, emberY, halfW * 0.4, emberX, emberY, halfW * (3.2 + puff * 1.4));
-    glow.addColorStop(0, `rgba(217, 119, 87, ${0.26 + puff * 0.18})`);
+    const glowRadius = halfW * (isDark ? 3.1 + heat * 1.9 : 2.1 + heat * 1.45);
+    const glowAlpha = isDark ? 0.25 + heat * 0.24 : (heat - 0.2) * 0.22;
+    const glow = ctx.createRadialGradient(emberX, emberY, halfW * 0.35, emberX, emberY, glowRadius);
+    glow.addColorStop(0, `rgba(217, 119, 87, ${glowAlpha})`);
     glow.addColorStop(1, 'rgba(217, 119, 87, 0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(emberX, emberY, halfW * (3.2 + puff * 1.4), 0, Math.PI * 2);
+    ctx.arc(emberX, emberY, glowRadius, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
+
+  const outerEmberFill =
+    heat > 0.62
+      ? isDark
+        ? '#F08E5C'
+        : '#B84B2A'
+      : heat > 0.24
+        ? isDark
+          ? '#E68052'
+          : '#C65D3B'
+        : '#D97757';
 
   drawOrganicPebble(
     ctx,
@@ -421,73 +492,124 @@ function drawBurningStage(
     halfW * 1.05 * emberScale,
     halfW * 0.92 * emberScale,
     0.16 + Math.sin(t * 0.9) * 0.08,
-    puff > 0.35 ? (isDark ? '#EA865B' : '#C15F3C') : '#D97757',
+    outerEmberFill,
     610 + (hb % 3),
-    0.05
+    0.05 + heat * 0.03
   );
-  if (puff > 0.08 || isDark) {
+
+  // Layered hot coal core scales progressively as the user holds longer
+  if (heat > 0.06 || isDark) {
+    const coreFactor = isDark ? 0.44 + heat * 0.24 : 0.26 + heat * 0.38;
     drawOrganicPebble(
       ctx,
       emberX + 1,
       emberY,
-      halfW * (isDark ? 0.48 : 0.56) * emberScale,
-      halfW * (isDark ? 0.38 : 0.46) * emberScale,
+      halfW * coreFactor * emberScale,
+      halfW * (coreFactor * 0.84) * emberScale,
       -0.25,
-      isDark ? '#F5B582' : '#B84B2A',
+      isDark ? '#F6BC88' : heat > 0.52 ? '#EA935C' : '#A94122',
       615 + (hb % 3),
       0.06
     );
   }
+  if (heat > 0.56) {
+    const brightFactor = (heat - 0.56) / 0.44;
+    drawOrganicPebble(
+      ctx,
+      emberX + 0.5,
+      emberY - 0.5,
+      halfW * (0.22 + brightFactor * 0.16) * emberScale,
+      halfW * (0.18 + brightFactor * 0.13) * emberScale,
+      0.32,
+      isDark ? '#FCE0B8' : '#F4B97E',
+      619 + (hb % 3),
+      0.05
+    );
+  }
 
-  // 4. Pulsing Dry-Brush Line-Boil Heat Arcs
-  const arcSpread = halfW * (1.58 + puff * 0.46 + (state.reducedMotion ? 0 : Math.sin(t * 3.2) * 0.08));
-  const arcH = halfW * 1.02;
+  // 4. Layered Dry-Brush Heat Arcs — smoothly fan outward proportionally as the thumb holds longer
+  const idleArcPulse = state.reducedMotion ? 0 : Math.sin(t * 2.5) * 0.055;
+  const innerSpread = halfW * (1.46 + heat * 0.86 + idleArcPulse + tremor * 1.4);
+  const outerSpread = halfW * (1.84 + heat * 1.24 + idleArcPulse * 1.15 + tremor * 2.1);
+  const arcH = halfW * (0.98 + heat * 0.34);
 
+  // Inner pair
   drawDryBrushStroke(
     ctx,
     sampleCubic(
-      [emberX - arcSpread * 0.88, emberY - arcH * 0.72],
-      [emberX - arcSpread * 1.18, emberY - arcH * 0.2],
-      [emberX - arcSpread * 1.16, emberY + arcH * 0.32],
-      [emberX - arcSpread * 0.84, emberY + arcH * 0.78],
+      [emberX - innerSpread * 0.88, emberY - arcH * 0.72],
+      [emberX - innerSpread * 1.18, emberY - arcH * 0.2],
+      [emberX - innerSpread * 1.16, emberY + arcH * 0.32],
+      [emberX - innerSpread * 0.84, emberY + arcH * 0.78],
       16
     ),
-    { width: 4.0 + puff * 1.2, seed: 801 + hb, alpha: isDark ? 0.82 : 0.9, color: inkColor, bristles: 5 }
+    { width: 3.8 + heat * 1.7, seed: 801 + hb, alpha: isDark ? 0.80 + heat * 0.16 : 0.88 + heat * 0.1, color: inkColor, bristles: 5 }
   );
   drawDryBrushStroke(
     ctx,
     sampleCubic(
-      [emberX - arcSpread * 1.24, emberY - arcH * 0.46],
-      [emberX - arcSpread * 1.44, emberY - arcH * 0.05],
-      [emberX - arcSpread * 1.42, emberY + arcH * 0.25],
-      [emberX - arcSpread * 1.22, emberY + arcH * 0.54],
-      14
-    ),
-    { width: 3.0 + puff * 0.9, seed: 802 + hb, alpha: (isDark ? 0.52 : 0.65) + puff * 0.25, color: inkColor, bristles: 4 }
-  );
-
-  drawDryBrushStroke(
-    ctx,
-    sampleCubic(
-      [emberX + arcSpread * 0.88, emberY - arcH * 0.72],
-      [emberX + arcSpread * 1.18, emberY - arcH * 0.2],
-      [emberX + arcSpread * 1.16, emberY + arcH * 0.32],
-      [emberX + arcSpread * 0.84, emberY + arcH * 0.78],
+      [emberX + innerSpread * 0.88, emberY - arcH * 0.72],
+      [emberX + innerSpread * 1.18, emberY - arcH * 0.2],
+      [emberX + innerSpread * 1.16, emberY + arcH * 0.32],
+      [emberX + innerSpread * 0.84, emberY + arcH * 0.78],
       16
     ),
-    { width: 4.0 + puff * 1.2, seed: 803 + hb, alpha: isDark ? 0.82 : 0.9, color: inkColor, bristles: 5 }
+    { width: 3.8 + heat * 1.7, seed: 803 + hb, alpha: isDark ? 0.80 + heat * 0.16 : 0.88 + heat * 0.1, color: inkColor, bristles: 5 }
+  );
+
+  // Middle / outer pair (fans noticeably further apart than inner pair)
+  drawDryBrushStroke(
+    ctx,
+    sampleCubic(
+      [emberX - outerSpread * 1.06, emberY - arcH * 0.52],
+      [emberX - outerSpread * 1.26, emberY - arcH * 0.06],
+      [emberX - outerSpread * 1.24, emberY + arcH * 0.26],
+      [emberX - outerSpread * 1.04, emberY + arcH * 0.58],
+      14
+    ),
+    { width: 2.9 + heat * 1.4, seed: 802 + hb, alpha: (isDark ? 0.50 : 0.62) + heat * 0.30, color: inkColor, bristles: 4 }
   );
   drawDryBrushStroke(
     ctx,
     sampleCubic(
-      [emberX + arcSpread * 1.24, emberY - arcH * 0.46],
-      [emberX + arcSpread * 1.44, emberY - arcH * 0.05],
-      [emberX + arcSpread * 1.42, emberY + arcH * 0.25],
-      [emberX + arcSpread * 1.22, emberY + arcH * 0.54],
+      [emberX + outerSpread * 1.06, emberY - arcH * 0.52],
+      [emberX + outerSpread * 1.26, emberY - arcH * 0.06],
+      [emberX + outerSpread * 1.24, emberY + arcH * 0.26],
+      [emberX + outerSpread * 1.04, emberY + arcH * 0.58],
       14
     ),
-    { width: 3.0 + puff * 0.9, seed: 804 + hb, alpha: (isDark ? 0.52 : 0.65) + puff * 0.25, color: inkColor, bristles: 4 }
+    { width: 2.9 + heat * 1.4, seed: 804 + hb, alpha: (isDark ? 0.50 : 0.62) + heat * 0.30, color: inkColor, bristles: 4 }
   );
+
+  // 3rd outermost deep-draw pair unfurls smoothly past 38% heat and softly fades on exhale
+  if (heat > 0.38) {
+    const deepFrac = Math.min(1, (heat - 0.38) / 0.62);
+    const farSpread = outerSpread + halfW * (0.48 + deepFrac * 0.66);
+    const farH = arcH * (0.64 + deepFrac * 0.22);
+    const farAlpha = deepFrac * (isDark ? 0.56 : 0.62);
+    drawDryBrushStroke(
+      ctx,
+      sampleCubic(
+        [emberX - farSpread * 1.08, emberY - farH * 0.56],
+        [emberX - farSpread * 1.22, emberY - farH * 0.06],
+        [emberX - farSpread * 1.20, emberY + farH * 0.26],
+        [emberX - farSpread * 1.06, emberY + farH * 0.58],
+        12
+      ),
+      { width: 2.1 + deepFrac * 1.0, seed: 805 + hb, alpha: farAlpha, color: inkColor, bristles: 3 }
+    );
+    drawDryBrushStroke(
+      ctx,
+      sampleCubic(
+        [emberX + farSpread * 1.08, emberY - farH * 0.56],
+        [emberX + farSpread * 1.22, emberY - farH * 0.06],
+        [emberX + farSpread * 1.20, emberY + farH * 0.26],
+        [emberX + farSpread * 1.06, emberY + farH * 0.58],
+        12
+      ),
+      { width: 2.1 + deepFrac * 1.0, seed: 806 + hb, alpha: farAlpha, color: inkColor, bristles: 3 }
+    );
+  }
 
   // 5. Gravity-Driven Dry-Brush Ash Particles
   for (const p of state.ashParticles) {

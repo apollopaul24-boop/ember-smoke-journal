@@ -6,9 +6,21 @@
 class EmberSoundEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
+  private inhaleVoice: {
+    baseSrc: AudioBufferSourceNode;
+    crackleSrc: AudioBufferSourceNode;
+    baseFilter: BiquadFilterNode;
+    crackleFilter: BiquadFilterNode;
+    crackleGain: GainNode;
+    masterGain: GainNode;
+    stopped: boolean;
+  } | null = null;
 
   setEnabled(enabled: boolean) {
     this.enabled = enabled;
+    if (!enabled) {
+      this.stopInhale(true);
+    }
   }
 
   private ensureContext(): AudioContext | null {
@@ -49,6 +61,31 @@ class EmberSoundEngine {
       lastOut = (lastOut + 0.04 * white) / 1.04;
       data[i] = lastOut * 2.2;
     }
+    // Gentle loop boundary taper so looping voices never click
+    const fadeLen = Math.min(256, Math.floor(len * 0.08));
+    for (let i = 0; i < fadeLen; i++) {
+      const f = i / fadeLen;
+      data[i] *= f;
+      data[len - 1 - i] *= f;
+    }
+    return buffer;
+  }
+
+  /** Sparse micro-crackle impulse buffer emulating dry burning tobacco fibers. */
+  private createCrackleBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
+    const sampleRate = ctx.sampleRate;
+    const len = Math.max(1, Math.floor(sampleRate * durationSec));
+    const buffer = ctx.createBuffer(1, len, sampleRate);
+    const data = buffer.getChannelData(0);
+    let env = 0;
+    for (let i = 0; i < len; i++) {
+      if (Math.random() < 0.0022) {
+        env = 0.5 + Math.random() * 0.5;
+      }
+      const grain = (Math.random() * 2 - 1) * env;
+      data[i] = grain;
+      env *= 0.965;
+    }
     return buffer;
   }
 
@@ -69,6 +106,51 @@ class EmberSoundEngine {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.022);
+  }
+
+  /** Whisper-soft matte paper page-turn & warm woody tap when switching main tabs. */
+  playNavSwitch(tab: 'stage' | 'rhythm' | 'pack' = 'stage') {
+    this.vibrate(8);
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. Subtle dry paper flick texture
+    const paperSrc = ctx.createBufferSource();
+    paperSrc.buffer = this.createNoiseBuffer(ctx, 0.048);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1400, now);
+    bp.Q.setValueAtTime(1.6, now);
+    const paperGain = ctx.createGain();
+    paperGain.gain.setValueAtTime(0.0001, now);
+    paperGain.gain.linearRampToValueAtTime(0.042, now + 0.006);
+    paperGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+    paperSrc.connect(bp);
+    bp.connect(paperGain);
+    paperGain.connect(ctx.destination);
+    paperSrc.start(now);
+    paperSrc.stop(now + 0.048);
+
+    // 2. Soft muted editorial tap with subtle spatial pitch per tab
+    const pitchMap: Record<'stage' | 'rhythm' | 'pack', [number, number]> = {
+      stage: [390, 295],
+      rhythm: [455, 345],
+      pack: [520, 395],
+    };
+    const [startHz, endHz] = pitchMap[tab];
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(startHz, now);
+    osc.frequency.exponentialRampToValueAtTime(endHz, now + 0.036);
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.0001, now);
+    oscGain.gain.linearRampToValueAtTime(0.024, now + 0.004);
+    oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.042);
   }
 
   /** Crisp dry paper / cardstock flick (pack tap or ash flick). */
@@ -139,6 +221,131 @@ class EmberSoundEngine {
     catchSrc.stop(now + 0.25);
   }
 
+  /** Starts a continuous whisper-soft tobacco crackle & warm air draw while holding inhale. */
+  startInhale() {
+    this.stopInhale(true);
+    this.vibrate(10);
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const baseSrc = ctx.createBufferSource();
+    baseSrc.buffer = this.createNoiseBuffer(ctx, 2.0);
+    baseSrc.loop = true;
+
+    const baseFilter = ctx.createBiquadFilter();
+    baseFilter.type = 'bandpass';
+    baseFilter.frequency.setValueAtTime(760, now);
+    baseFilter.Q.setValueAtTime(1.15, now);
+
+    const crackleSrc = ctx.createBufferSource();
+    crackleSrc.buffer = this.createCrackleBuffer(ctx, 2.0);
+    crackleSrc.loop = true;
+
+    const crackleFilter = ctx.createBiquadFilter();
+    crackleFilter.type = 'bandpass';
+    crackleFilter.frequency.setValueAtTime(2200, now);
+    crackleFilter.Q.setValueAtTime(1.7, now);
+
+    const crackleGain = ctx.createGain();
+    crackleGain.gain.setValueAtTime(0.08, now);
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(0.022, now + 0.14);
+
+    baseSrc.connect(baseFilter);
+    baseFilter.connect(masterGain);
+
+    crackleSrc.connect(crackleFilter);
+    crackleFilter.connect(crackleGain);
+    crackleGain.connect(masterGain);
+
+    masterGain.connect(ctx.destination);
+
+    baseSrc.start(now);
+    crackleSrc.start(now);
+
+    this.inhaleVoice = {
+      baseSrc,
+      crackleSrc,
+      baseFilter,
+      crackleFilter,
+      crackleGain,
+      masterGain,
+      stopped: false,
+    };
+  }
+
+  /** Modulates continuous inhale warmth & ember crackle smoothly with depth [0..1]. */
+  updateInhale(depth: number) {
+    const voice = this.inhaleVoice;
+    const ctx = this.ctx;
+    if (!voice || voice.stopped || !ctx || !this.enabled) return;
+    const d = Math.max(0, Math.min(1, depth));
+    const now = ctx.currentTime;
+    voice.baseFilter.frequency.setTargetAtTime(760 + d * 680, now, 0.06);
+    voice.crackleFilter.frequency.setTargetAtTime(2150 + d * 1150, now, 0.06);
+    voice.crackleGain.gain.setTargetAtTime(0.08 + d * 0.42, now, 0.06);
+    voice.masterGain.gain.setTargetAtTime(0.02 + d * 0.052, now, 0.06);
+  }
+
+  /** Cleanly fades out and tears down any active continuous inhale audio voice. */
+  stopInhale(immediate = false) {
+    const voice = this.inhaleVoice;
+    this.inhaleVoice = null;
+    if (!voice || voice.stopped) return;
+    voice.stopped = true;
+    const ctx = this.ctx;
+    try {
+      if (ctx) {
+        const now = ctx.currentTime;
+        const fadeSec = immediate ? 0.025 : 0.095;
+        voice.masterGain.gain.cancelScheduledValues(now);
+        voice.masterGain.gain.setValueAtTime(Math.max(0.0001, voice.masterGain.gain.value), now);
+        voice.masterGain.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
+        voice.baseSrc.stop(now + fadeSec + 0.02);
+        voice.crackleSrc.stop(now + fadeSec + 0.02);
+      } else {
+        voice.baseSrc.stop();
+        voice.crackleSrc.stop();
+      }
+    } catch {
+      // Ignore already-stopped nodes
+    }
+  }
+
+  /** Transitions from continuous inhale into a whisper-soft airy exhale hush scaled by depth [0..1]. */
+  playExhaleHush(depth: number) {
+    this.stopInhale(false);
+    const d = Math.max(0.25, Math.min(1, depth));
+    this.vibrate(d > 0.55 ? [8, 22, 10] : 8);
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const duration = 0.78 + d * 0.88; // 0.78s..1.66s gentle settling breath
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.createNoiseBuffer(ctx, duration + 0.05);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(660 + d * 280, now);
+    lp.frequency.exponentialRampToValueAtTime(220, now + duration);
+    lp.Q.setValueAtTime(0.85, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.026 + d * 0.036, now + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(lp);
+    lp.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + duration + 0.04);
+  }
+
   /** Whisper-soft tobacco crackle on intentional puff tap. */
   playPuffCrackle() {
     this.vibrate(16);
@@ -169,6 +376,7 @@ class EmberSoundEngine {
 
   /** Calm soft quench when stubbing out & archiving. */
   playStubOut() {
+    this.stopInhale(true);
     this.vibrate([10, 18]);
     const ctx = this.ensureContext();
     if (!ctx) return;

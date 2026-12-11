@@ -18,7 +18,7 @@
 6. **精确到秒与后台壁钟计时**：陪抽时长（`liveDurationSec`）在 `01:00–10:00` 间精确到秒；实时陪抽使用基于真实时间戳的 `localStorage` 持久化（`ember_active_burn_v1`）配合 `visibilitychange / focus / pageshow` 校准，切到后台或锁屏也能准确走表。
 
 ## 3. 代码与文档地图
-- `src/components/AppShell.tsx`：移动端顶栏（L4 Logo + 快捷外观主题浮层 + 补记 + 偏好设置）、底部 3 Tab、桌面端 Claude.ai 风格左侧边栏。
+- `src/components/AppShell.tsx`：移动端顶栏（L4 Logo + 快捷外观主题浮层 + 偏好设置）、底部 3 Tab、桌面端 Claude.ai 风格左侧边栏。
 - `src/components/StageView.tsx` & `src/engine/burnCanvas.ts`：`点燃 · Spark` 主舞台、双速燃烧仪式（2.8s 微仪式 / 实时陪抽）、Canvas 2D 干笔烟雾与烟灰物理。
 - `src/components/RhythmView.tsx` & `src/utils/analytics.ts`：`踪迹 · Trace` 今日时间轴、间隔趋势、7/30 日编辑风柱图、情境分布与摄入统计。
 - `src/components/PackView.tsx` & `src/components/EditorialSlider.tsx`：`口粮 · Blend` 口粮配置、全主题联动纸感滑杆与逐秒陪抽调节。
@@ -43,7 +43,7 @@
   npm test && npm run build
   ```
 - **视觉实测**：任何 UI / 动效变更必须用 Chrome DevTools MCP 或浏览器在移动端（`390×844`）与桌面端（`1440×900`）截图目检，确认零 Console 报错、零水平溢出、日夜间及多主题均无违和。
-- **PWA 缓存版本**：有用户可见前端更新时，务必递增 `public/sw.js` 中的 `CACHE_NAME`（当前为 `ember-pwa-v4`）。
+- **PWA 缓存版本**：有用户可见前端更新时，务必递增 `public/sw.js` 中的 `CACHE_NAME`（当前为 `ember-pwa-v6`）。
 - **外置 SSD (`exFAT`) 避坑**：本项目位于 `/Volumes/Extreme_SSD/香烟记录 App`，macOS 会间歇性生成 `._*` AppleDouble 隐藏文件干扰 Vitest 或 Git 索引。提交推送前务必执行：
   ```bash
   find . -name '._*' -delete && git status --short

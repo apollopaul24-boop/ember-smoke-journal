@@ -20,6 +20,17 @@ import {
   getTimeGreeting,
 } from '../utils/analytics';
 import { renderBurnStage, spawnAshBurst, type BurnCanvasState } from '../engine/burnCanvas';
+import {
+  LIVE_BOOST_CAP,
+  beginBreathInhale,
+  cancelBreathInhale,
+  createBreathState,
+  releaseBreathInhale,
+  seedIgnitionBreath,
+  stepBreathState,
+  type BreathMode,
+  type BreathState,
+} from '../engine/breathPhysics';
 import { soundEngine } from '../engine/soundEngine';
 
 const ACTIVE_BURN_STORAGE_KEY = 'ember_active_burn_v1';
@@ -100,11 +111,26 @@ export function StageView({
   const [customTagInput, setCustomTagInput] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [breathUiLabelMode, setBreathUiLabelMode] = useState<BreathMode>('idle');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const puffFillBarRef = useRef<HTMLSpanElement | null>(null);
+  const puffUnderlineRef = useRef<HTMLSpanElement | null>(null);
   const canvasSizeRef = useRef({ w: 340, h: 360 });
   const dragOriginXRef = useRef<number | null>(null);
+  const canvasPointerRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    switchedToWind: boolean;
+    captured: boolean;
+  } | null>(null);
+  const buttonPointerRef = useRef<{ pointerId: number; captured: boolean } | null>(null);
+  const inhaleSourceRef = useRef<'button' | 'canvas' | 'keyboard' | null>(null);
+  const breathRef = useRef<BreathState>(createBreathState());
+  const breathUiModeRef = useRef<BreathMode>('idle');
+  const lastBoostSaveMsRef = useRef(0);
   const lastAutoAshMarkRef = useRef(0);
   const activeSessionRef = useRef<ActiveBurnSession | null>(null);
   const chargeStartMsRef = useRef<number | null>(null);
@@ -126,11 +152,15 @@ export function StageView({
     blushBg: blushBgColor,
     chargeProgress: 0,
     burnProgress: 0,
-    puffEnergy: 0,
+    emberHeat: 0,
+    inhaleDepth: 0,
+    smokeTighten: 0,
+    exhaleBloom: 0,
+    peakTremor: 0,
+    exhalePlumes: [],
     shakeOffset: 0,
     windBias: 0,
     ashParticles: [],
-    puffWaves: [],
     reducedMotion: false,
     timeSec: 0,
     restElapsedSec: 0,
@@ -198,6 +228,15 @@ export function StageView({
     (opts?: { durationSec?: number; timestamp?: number; mode?: BurnMode; silent?: boolean }) => {
       if (burnCompletedRef.current) return;
       burnCompletedRef.current = true;
+      inhaleSourceRef.current = null;
+      canvasPointerRef.current = null;
+      buttonPointerRef.current = null;
+      dragOriginXRef.current = null;
+      breathRef.current = createBreathState();
+      breathUiModeRef.current = 'idle';
+      setBreathUiLabelMode('idle');
+      soundEngine.stopInhale(true);
+
       const session = activeSessionRef.current;
       activeSessionRef.current = null;
       savePersistedSession(null);
@@ -221,6 +260,12 @@ export function StageView({
       setLastLoggedEntry(created);
       engineRef.current.restElapsedSec = 0;
       engineRef.current.burnProgress = 1;
+      engineRef.current.emberHeat = 0;
+      engineRef.current.inhaleDepth = 0;
+      engineRef.current.smokeTighten = 0;
+      engineRef.current.exhaleBloom = 0;
+      engineRef.current.peakTremor = 0;
+      engineRef.current.exhalePlumes = [];
       engineRef.current.phase = 'resting';
       setPhase('resting');
       setNowMs(Date.now());
@@ -264,10 +309,33 @@ export function StageView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Re-sync instantly when returning from background tab / locked screen
+  // Guarantee continuous inhale audio is cleaned up on unmount
   useEffect(() => {
+    return () => {
+      soundEngine.stopInhale(true);
+    };
+  }, []);
+
+  // Re-sync instantly when returning from background tab / locked screen, and release any active hold on hide/blur
+  useEffect(() => {
+    const cancelHoldOnInterrupt = () => {
+      if (inhaleSourceRef.current !== null || breathRef.current.isHolding) {
+        inhaleSourceRef.current = null;
+        canvasPointerRef.current = null;
+        buttonPointerRef.current = null;
+        dragOriginXRef.current = null;
+        cancelBreathInhale(breathRef.current);
+        soundEngine.stopInhale(true);
+        if (activeSessionRef.current?.mode === 'live') {
+          savePersistedSession(activeSessionRef.current);
+        }
+      }
+    };
     const onResume = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden') {
+        cancelHoldOnInterrupt();
+        return;
+      }
       setNowMs(Date.now());
       if (activeSessionRef.current) {
         syncFromWallClock();
@@ -276,10 +344,12 @@ export function StageView({
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);
     window.addEventListener('pageshow', onResume);
+    window.addEventListener('blur', cancelHoldOnInterrupt);
     return () => {
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
       window.removeEventListener('pageshow', onResume);
+      window.removeEventListener('blur', cancelHoldOnInterrupt);
     };
   }, [syncFromWallClock]);
 
@@ -287,9 +357,14 @@ export function StageView({
     burnCompletedRef.current = false;
     isChargingRef.current = false;
     chargeStartMsRef.current = null;
+    inhaleSourceRef.current = null;
+    canvasPointerRef.current = null;
+    buttonPointerRef.current = null;
+    dragOriginXRef.current = null;
     setChargeRatio(0);
     setBurnElapsedSec(0);
     lastAutoAshMarkRef.current = 0;
+    lastBoostSaveMsRef.current = performance.now();
 
     const targetDurationSec = burnMode === 'ritual' ? RITUAL_DURATION_SEC : settings.liveDurationSec;
     const session: ActiveBurnSession = {
@@ -301,27 +376,62 @@ export function StageView({
     activeSessionRef.current = session;
     savePersistedSession(session);
 
+    const freshBreath = createBreathState();
+    seedIgnitionBreath(freshBreath);
+    breathRef.current = freshBreath;
+    breathUiModeRef.current = 'idle';
+    setBreathUiLabelMode('idle');
+
     const eng = engineRef.current;
     eng.phase = 'burning';
     eng.chargeProgress = 0;
     eng.burnProgress = 0.04;
-    eng.puffEnergy = 0.9;
+    eng.emberHeat = freshBreath.emberHeat;
+    eng.inhaleDepth = freshBreath.inhaleDepth;
+    eng.smokeTighten = freshBreath.smokeTighten;
+    eng.exhaleBloom = freshBreath.exhaleBloom;
+    eng.peakTremor = 0;
+    eng.exhalePlumes = freshBreath.plumes;
     eng.ashParticles = [];
-    eng.puffWaves = [{ age: 0, strength: 1 }];
     soundEngine.playIgniteSpark();
     setPhase('burning');
   }, [burnMode, settings.liveDurationSec]);
 
-  const triggerPuff = useCallback(() => {
+  const startInhale = useCallback((source: 'button' | 'canvas' | 'keyboard') => {
     if (engineRef.current.phase !== 'burning') return;
-    soundEngine.playPuffCrackle();
-    engineRef.current.puffEnergy = 1;
-    engineRef.current.puffWaves.push({ age: 0, strength: 1.0 });
-    if (activeSessionRef.current && activeSessionRef.current.mode === 'live') {
-      activeSessionRef.current = {
-        ...activeSessionRef.current,
-        puffBoostProgress: Math.min(0.92, activeSessionRef.current.puffBoostProgress + 0.032),
-      };
+    if (inhaleSourceRef.current === source && breathRef.current.isHolding) return;
+    inhaleSourceRef.current = source;
+    beginBreathInhale(breathRef.current);
+    soundEngine.startInhale();
+    if (breathUiModeRef.current !== 'inhaling') {
+      breathUiModeRef.current = 'inhaling';
+      setBreathUiLabelMode('inhaling');
+    }
+  }, []);
+
+  const endInhale = useCallback((source?: 'button' | 'canvas' | 'keyboard') => {
+    if (source && inhaleSourceRef.current !== source) return;
+    if (inhaleSourceRef.current === null && !breathRef.current.isHolding) return;
+    inhaleSourceRef.current = null;
+    const immediateExhaleDepth = releaseBreathInhale(breathRef.current);
+    if (immediateExhaleDepth !== null) {
+      soundEngine.playExhaleHush(immediateExhaleDepth);
+    }
+    if (activeSessionRef.current?.mode === 'live') {
+      savePersistedSession(activeSessionRef.current);
+    }
+  }, []);
+
+  const cancelCanvasInhaleForWind = useCallback(() => {
+    if (inhaleSourceRef.current !== 'canvas') return;
+    inhaleSourceRef.current = null;
+    const exhaleDepth = cancelBreathInhale(breathRef.current);
+    if (exhaleDepth !== null) {
+      soundEngine.playExhaleHush(exhaleDepth);
+    } else {
+      soundEngine.stopInhale(false);
+    }
+    if (activeSessionRef.current?.mode === 'live') {
       savePersistedSession(activeSessionRef.current);
     }
   }, []);
@@ -398,6 +508,70 @@ export function StageView({
       }
 
       if (eng.phase === 'burning' && activeSessionRef.current) {
+        const breath = breathRef.current;
+        const isLive = activeSessionRef.current.mode === 'live';
+        const breathStep = stepBreathState(breath, dt, {
+          liveMode: isLive,
+          reducedMotion: eng.reducedMotion,
+        });
+
+        if (breath.isHolding || breath.quickTapRemainSec > 0) {
+          soundEngine.updateInhale(breath.inhaleDepth);
+        }
+        if (breathStep.autoReleasedExhaleDepth !== null) {
+          soundEngine.playExhaleHush(breathStep.autoReleasedExhaleDepth);
+          if (isLive) {
+            savePersistedSession(activeSessionRef.current);
+          }
+        }
+        if (breathStep.burnBoostDelta > 0 && isLive) {
+          activeSessionRef.current.puffBoostProgress = Math.min(
+            LIVE_BOOST_CAP,
+            activeSessionRef.current.puffBoostProgress + breathStep.burnBoostDelta
+          );
+          if (nowPerf - lastBoostSaveMsRef.current > 900) {
+            lastBoostSaveMsRef.current = nowPerf;
+            savePersistedSession(activeSessionRef.current);
+          }
+        }
+
+        eng.emberHeat = breath.emberHeat;
+        eng.inhaleDepth = breath.inhaleDepth;
+        eng.smokeTighten = breath.smokeTighten;
+        eng.exhaleBloom = breath.exhaleBloom;
+        eng.peakTremor = breath.peakTremor;
+        eng.exhalePlumes = breath.plumes;
+
+        // Direct 60fps DOM feedback for the hold button fill (zero React re-renders)
+        const isActivelyInhaling = breath.isHolding || breath.quickTapRemainSec > 0;
+        const visualFill = isActivelyInhaling
+          ? Math.max(0.08, breath.inhaleDepth)
+          : Math.max(0, breath.exhaleBloom * 0.9);
+        const fillBar = puffFillBarRef.current;
+        if (fillBar) {
+          fillBar.style.transform = `scaleX(${visualFill.toFixed(3)})`;
+          fillBar.style.opacity = isActivelyInhaling
+            ? (0.14 + breath.inhaleDepth * 0.22).toFixed(3)
+            : (breath.exhaleBloom * 0.14).toFixed(3);
+        }
+        const underlineBar = puffUnderlineRef.current;
+        if (underlineBar) {
+          underlineBar.style.transform = `scaleX(${visualFill.toFixed(3)})`;
+          underlineBar.style.opacity = isActivelyInhaling
+            ? (0.42 + breath.inhaleDepth * 0.56).toFixed(3)
+            : (breath.exhaleBloom * 0.36).toFixed(3);
+        }
+
+        const nextLabelMode: BreathMode = isActivelyInhaling
+          ? 'inhaling'
+          : breath.mode === 'exhaling' && breath.isUserExhale && breath.exhaleBloom > 0.16
+            ? 'exhaling'
+            : 'idle';
+        if (nextLabelMode !== breathUiModeRef.current) {
+          breathUiModeRef.current = nextLabelMode;
+          setBreathUiLabelMode(nextLabelMode);
+        }
+
         const status = evaluateActiveBurnSession(activeSessionRef.current, Date.now());
         const wholeSec = Math.floor(status.elapsedSec);
         if (wholeSec !== lastClockSec) {
@@ -427,20 +601,11 @@ export function StageView({
         eng.restElapsedSec += dt;
       }
 
-      eng.puffEnergy = Math.max(0, eng.puffEnergy - dt * 1.45);
       eng.shakeOffset *= Math.pow(0.001, dt);
       if (Math.abs(eng.shakeOffset) < 0.08) eng.shakeOffset = 0;
       if (dragOriginXRef.current === null) {
         eng.windBias *= Math.pow(0.08, dt);
         if (Math.abs(eng.windBias) < 0.005) eng.windBias = 0;
-      }
-
-      for (let i = eng.puffWaves.length - 1; i >= 0; i--) {
-        eng.puffWaves[i].age += dt;
-        eng.puffWaves[i].strength *= Math.pow(0.45, dt);
-        if (eng.puffWaves[i].age > 2.3) {
-          eng.puffWaves.splice(i, 1);
-        }
       }
 
       const { h } = canvasSizeRef.current;
@@ -495,26 +660,107 @@ export function StageView({
   }, []);
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (phase === 'idle') {
       beginCharge();
     } else if (phase === 'burning') {
+      let captured = false;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        captured = true;
+      } catch {
+        // Ignore if pointer capture is unsupported on synthetic events
+      }
+      canvasPointerRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        switchedToWind: false,
+        captured,
+      };
       dragOriginXRef.current = e.clientX;
-      triggerPuff();
+      startInhale('canvas');
     }
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (phase === 'burning' && dragOriginXRef.current !== null) {
-      const dx = e.clientX - dragOriginXRef.current;
+    if (phase !== 'burning') return;
+    const ptr = canvasPointerRef.current;
+    if (!ptr || ptr.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - ptr.startX;
+    const dy = e.clientY - ptr.startY;
+    if (!ptr.switchedToWind && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 0.9) {
+      ptr.switchedToWind = true;
+      cancelCanvasInhaleForWind();
+    }
+    if (ptr.switchedToWind) {
       engineRef.current.windBias = Math.max(-1, Math.min(1, dx / 95));
     }
   };
 
-  const handleCanvasPointerUp = () => {
-    dragOriginXRef.current = null;
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const ptr = canvasPointerRef.current;
+    if (ptr && ptr.pointerId === e.pointerId) {
+      if (ptr.captured) {
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore capture release errors
+        }
+      }
+      canvasPointerRef.current = null;
+      dragOriginXRef.current = null;
+      if (!ptr.switchedToWind) {
+        endInhale('canvas');
+      }
+    } else if (e.type === 'pointerleave') {
+      // Only fallback-release on pointerleave when pointer capture wasn't acquired
+      if (ptr && !ptr.captured) {
+        canvasPointerRef.current = null;
+        dragOriginXRef.current = null;
+        if (!ptr.switchedToWind) {
+          endInhale('canvas');
+        }
+      }
+    }
+
     if (phase === 'charging') {
       cancelCharge();
     }
+  };
+
+  const handleInhaleButtonPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    let captured = false;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      captured = true;
+    } catch {
+      // Ignore unsupported capture
+    }
+    buttonPointerRef.current = { pointerId: e.pointerId, captured };
+    startInhale('button');
+  };
+
+  const handleInhaleButtonPointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const ptr = buttonPointerRef.current;
+    if (!ptr) return;
+    if (e.type === 'pointerleave' && ptr.captured) return;
+    if (ptr.pointerId !== e.pointerId && e.type !== 'lostpointercapture') return;
+    if (ptr.captured) {
+      try {
+        if (e.currentTarget.hasPointerCapture(ptr.pointerId)) {
+          e.currentTarget.releasePointerCapture(ptr.pointerId);
+        }
+      } catch {
+        // Ignore capture release errors
+      }
+    }
+    buttonPointerRef.current = null;
+    endInhale('button');
   };
 
   const handleUndo = () => {
@@ -683,10 +929,14 @@ export function StageView({
         onPointerUp={handleCanvasPointerUp}
         onPointerCancel={handleCanvasPointerUp}
         onPointerLeave={handleCanvasPointerUp}
+        onLostPointerCapture={handleCanvasPointerUp}
+        onContextMenu={(e) => {
+          if (phase !== 'resting') e.preventDefault();
+        }}
         role="region"
         aria-label={
           phase === 'burning'
-            ? '燃烧画布：轻点吸一口，左右轻滑拂动青烟'
+            ? '燃烧画布：按住深吸，左右轻滑拂动青烟'
             : phase === 'resting'
               ? '余烬归档画布'
               : '待燃画布：长按点燃'
@@ -701,7 +951,7 @@ export function StageView({
         {phase === 'burning' && (
           <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center">
             <span className="rounded-full bg-[var(--paper-canvas)]/80 px-3 py-1 text-[11px] text-[var(--ink-secondary)]">
-              轻点画布深吸 · 左右轻滑拂烟
+              按住深吸 · 左右轻滑拂烟
             </span>
           </div>
         )}
@@ -773,10 +1023,54 @@ export function StageView({
           >
             <button
               type="button"
-              onClick={triggerPuff}
-              className="whitespace-nowrap flex-1 rounded-full py-2.5 text-[13.5px] font-medium text-[var(--ink-primary)] hover:bg-[var(--paper-recessed)] active:scale-[0.98] transition"
+              onPointerDown={handleInhaleButtonPointerDown}
+              onPointerUp={handleInhaleButtonPointerEnd}
+              onPointerCancel={handleInhaleButtonPointerEnd}
+              onPointerLeave={handleInhaleButtonPointerEnd}
+              onLostPointerCapture={handleInhaleButtonPointerEnd}
+              onContextMenu={(e) => e.preventDefault()}
+              onKeyDown={(e) => {
+                if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+                  e.preventDefault();
+                  startInhale('keyboard');
+                }
+              }}
+              onKeyUp={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  endInhale('keyboard');
+                }
+              }}
+              onBlur={() => endInhale('keyboard')}
+              aria-label="按住深吸，松手呼出"
+              aria-pressed={breathUiLabelMode === 'inhaling'}
+              className={`relative flex-1 overflow-hidden whitespace-nowrap rounded-full py-2.5 text-[13.5px] font-medium select-none touch-none transition-colors ${
+                breathUiLabelMode === 'inhaling'
+                  ? 'text-[var(--clay-deep)]'
+                  : breathUiLabelMode === 'exhaling'
+                    ? 'text-[var(--ink-secondary)]'
+                    : 'text-[var(--ink-primary)] hover:bg-[var(--paper-recessed)]'
+              }`}
             >
-              轻点深吸
+              <span
+                ref={puffFillBarRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 origin-center rounded-full bg-[var(--clay-primary)] will-change-transform"
+                style={{ transform: 'scaleX(0)', opacity: 0 }}
+              />
+              <span
+                ref={puffUnderlineRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-0.5 left-4 right-4 h-[2px] origin-center rounded-full bg-[var(--clay-primary)] will-change-transform"
+                style={{ transform: 'scaleX(0)', opacity: 0 }}
+              />
+              <span className="relative z-10">
+                {breathUiLabelMode === 'inhaling'
+                  ? '深吸中…'
+                  : breathUiLabelMode === 'exhaling'
+                    ? '缓缓呼出'
+                    : '按住深吸'}
+              </span>
             </button>
             <span className="h-4 w-px bg-[var(--paper-hairline)]" aria-hidden="true" />
             <button

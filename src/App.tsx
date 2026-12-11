@@ -15,6 +15,7 @@ export function App() {
   const store = useEmberStore();
   const [activeTab, setActiveTab] = useState<NavTab>('stage');
   const [backfillOpen, setBackfillOpen] = useState(false);
+  const [backfillPresetTs, setBackfillPresetTs] = useState<number | undefined>(undefined);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [systemDark, setSystemDark] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
@@ -62,16 +63,27 @@ export function App() {
     if (next) soundEngine.playAshTap();
   };
 
+  const handleChangeTab = (nextTab: NavTab) => {
+    if (nextTab === activeTab) return;
+    soundEngine.playNavSwitch(nextTab);
+    setActiveTab(nextTab);
+  };
+
+  const handleOpenBackfill = (presetTimestamp?: number) => {
+    setBackfillPresetTs(presetTimestamp);
+    setBackfillOpen(true);
+  };
+
   return (
     <AppShell
       activeTab={activeTab}
-      onChangeTab={setActiveTab}
+      onChangeTab={handleChangeTab}
       settings={store.settings}
       resolvedTheme={resolvedTheme}
       activePalette={activePalette}
       onUpdateSettings={store.updateSettings}
       onToggleSound={handleToggleSound}
-      onOpenBackfill={() => setBackfillOpen(true)}
+      onOpenBackfill={() => handleOpenBackfill()}
       onOpenPreferences={() => setPreferencesOpen(true)}
       todayEntries={todayEntries}
       dailyQuota={store.settings.dailyQuota}
@@ -90,7 +102,7 @@ export function App() {
           onUndoEntry={store.removeEntry}
           onAddCustomTag={store.addCustomTag}
           onChangeMode={(mode) => store.updateSettings({ defaultMode: mode })}
-          onOpenRhythm={() => setActiveTab('rhythm')}
+          onOpenRhythm={() => handleChangeTab('rhythm')}
         />
       )}
 
@@ -103,7 +115,7 @@ export function App() {
           accentColor={activeAccent}
           onUpdateTag={store.updateEntryTag}
           onRemoveEntry={store.removeEntry}
-          onOpenBackfill={() => setBackfillOpen(true)}
+          onOpenBackfill={handleOpenBackfill}
         />
       )}
 
@@ -116,15 +128,19 @@ export function App() {
           accentColor={activeAccent}
           onUpdateSettings={store.updateSettings}
           onSavePack={store.savePack}
-          onOpenBackfill={() => setBackfillOpen(true)}
+          onOpenBackfill={() => handleOpenBackfill()}
           onOpenPreferences={() => setPreferencesOpen(true)}
         />
       )}
 
       <BackfillModal
         open={backfillOpen}
+        initialTimestamp={backfillPresetTs}
         customTags={store.settings.customTags}
-        onClose={() => setBackfillOpen(false)}
+        onClose={() => {
+          setBackfillOpen(false);
+          setBackfillPresetTs(undefined);
+        }}
         onConfirm={({ timestamp, tag }) => {
           store.addEntry({
             timestamp,

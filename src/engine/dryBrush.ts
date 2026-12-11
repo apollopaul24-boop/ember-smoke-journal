@@ -197,7 +197,8 @@ export function drawContinuousSmokeRibbon(
   baseWidth: number,
   seed: number,
   baseAlpha = 0.94,
-  inkRgb: [number, number, number] = [20, 20, 19]
+  inkRgb: [number, number, number] = [20, 20, 19],
+  widthMultipliers?: number[]
 ): void {
   if (pts.length < 4) return;
   const n = pts.length;
@@ -224,8 +225,10 @@ export function drawContinuousSmokeRibbon(
   const rightEdge: Vec2[] = [];
   for (let i = 0; i < n; i++) {
     const u = i / (n - 1);
+    const mult = widthMultipliers ? (widthMultipliers[i] ?? 1) : 1;
     const pressure =
-      u < 0.08 ? 0.55 + (u / 0.08) * 0.45 : Math.pow(1 - u, 0.72) * (0.92 + Math.sin(u * 9) * 0.14);
+      (u < 0.08 ? 0.55 + (u / 0.08) * 0.45 : Math.pow(1 - u, 0.72) * (0.92 + Math.sin(u * 9) * 0.14)) *
+      mult;
     const half = Math.max(0.5, baseWidth * 0.46 * pressure);
     const [nx, ny] = normals[i];
     leftEdge.push([pts[i][0] + nx * half, pts[i][1] + ny * half]);
@@ -261,7 +264,8 @@ export function drawContinuousSmokeRibbon(
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const u = i / (n - 1);
-      const taper = Math.pow(1 - u, 0.7);
+      const mult = widthMultipliers ? (widthMultipliers[i] ?? 1) : 1;
+      const taper = Math.pow(1 - u, 0.7) * mult;
       const jitter = Math.sin(i * 0.36 + b * 2.7 + seed) * 0.65 + (rand() - 0.5) * 0.35;
       const offset = frac * baseWidth * taper + jitter;
       const x = pts[i][0] + normals[i][0] * offset;
