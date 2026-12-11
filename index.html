@@ -6,15 +6,52 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#FAF9F5" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Ember" />
     <meta
       name="description"
       content="Ember — 克制、温暖、具有手绘仪式感的香烟节律与觉察记录应用"
     />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background-color: #FAF9F5;
+      }
+    </style>
+    <script>
+      // Synchronous pre-paint theme & status-bar sync so iOS standalone PWA never flashes a gray/mismatched status bar
+      (function () {
+        try {
+          var raw = window.localStorage.getItem('ember_journal_state_v1');
+          var bgMap = {
+            terracotta: ['#FAF9F5', '#141413'],
+            sage: ['#F7F9F5', '#131614'],
+            slate: ['#F6F8F9', '#131618'],
+          };
+          var dark = false;
+          var bg = '#FAF9F5';
+          if (raw) {
+            var s = (JSON.parse(raw) || {}).settings || {};
+            dark =
+              s.theme === 'dark' ||
+              (s.theme === 'system' &&
+                window.matchMedia &&
+                window.matchMedia('(prefers-color-scheme: dark)').matches);
+            var pair = bgMap[s.paletteId] || bgMap.terracotta;
+            bg = dark ? pair[1] : pair[0];
+          }
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+          document.documentElement.style.backgroundColor = bg;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', bg);
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />

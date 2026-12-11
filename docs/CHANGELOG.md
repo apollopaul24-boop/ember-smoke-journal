@@ -2,6 +2,15 @@
 
 > 每次完成功能验收并推送到 `main` 后，按时间倒序追加一条简明记录。
 
+## [v4.7] — 倒计时后台重播完成动效、iOS 独立 PWA 状态栏无缝融合与主题动态图标（2026-12-12）
+- 新增倒计时归零「手绘涟漪 + 7 道干笔星芒」完成仪式动效（`PocketWatchClock.tsx`、`StageView.tsx`、`PauseTimerSheet.tsx`）：
+  - 采用不占布局的溢出光环层渲染双层干笔圆环涟漪、7 道干笔炭墨/主题色放射星芒与怀表轻柔跃动，零裁切、零布局抖动。
+  - **支持后台结束后重播**：若倒计时在锁屏或后台运行期间已到达终点，持久化的计时任务会静默保留至你下一次打开 App 回到前台后延迟 280ms 完整绽放整套完成动效与瓷钟余音。
+- 彻底修复 iOS 主屏幕独立 PWA 顶部灰条断层（`index.html`、`themeEngine.ts`、`index.css`、`AppShell.tsx`）：
+  - 移除覆盖 `theme-color` 的旧版 `apple-mobile-web-app-status-bar-style="default"` 标签，改由标准动态 `theme-color` + 同步首屏预渲染 `<head>` 脚本 + `color-scheme: light/dark` + 实心安全区顶栏 + WebKit 顶部灰雾消除层接管，使时间/信号/WiFi/电量区与当前主题纸面无缝融为一体。
+- 新增 `src/utils/themeIcon.ts` 主题动态品牌图标引擎：随所选主题色与日夜模式实时在 Canvas 重绘 `180×180` 实底 L4 印章 `apple-touch-icon`（添加至主屏幕即可获得当前主题色专属桌面图标）以及即时变色的浏览器标签页 `favicon`。
+- 为 `soundEngine.ts` 补齐 `userActivation` 守卫消除冷启动震动拦截日志；`public/sw.js` 缓存递增至 `ember-pwa-v10`。
+
 ## [v4.6] — C1 怀表新增「倒计时 | 秒表」双模与 60 格机械秒表盘（2026-12-12）
 - 新增壁钟正计时秒表引擎 `src/engine/stopwatch.ts` 与单元测试 `src/engine/stopwatch.test.ts`（支持开始/暂停/继续/计次分段/归零，基于真实时间戳持久化于 `ember_stopwatch_v1`，锁屏切后台不丢一毫秒）。
 - 升级 `src/components/PocketWatchClock.tsx`：新增机械秒表模式——126px 大表盘自动呈现 **60 格手绘机械秒表刻度** + 左肩侧按把 + 顺时针 0.1 秒级实时扫秒针与当前分钟扇面。

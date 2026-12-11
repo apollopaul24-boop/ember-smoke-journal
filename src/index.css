@@ -60,6 +60,29 @@
   padding-top: max(12px, env(safe-area-inset-top));
 }
 
+/* Suppress iOS standalone PWA automatic top gray blur overlay while keeping full-bleed status bar tint */
+.ios-pwa-top-guard {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 11px;
+  z-index: 2147483647;
+  pointer-events: none;
+  background-color: var(--paper-canvas);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+/* Keep standalone iOS PWA full-bleed without bottom phantom band */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html,
+  body {
+    min-height: 100vh;
+    background-color: var(--paper-canvas);
+  }
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

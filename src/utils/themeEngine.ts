@@ -1,4 +1,5 @@
 import type { ResolvedTheme, ThemePaletteColors, ThemePaletteDefinition, ThemePaletteId } from '../types/ember';
+import { updateDynamicBrandIcons } from './themeIcon';
 
 export const CURATED_PALETTES: ThemePaletteDefinition[] = [
   {
@@ -387,8 +388,22 @@ export function applyPaletteToDocument(
     root.style.setProperty(k, v);
   }
 
-  const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) {
-    metaTheme.setAttribute('content', isDark ? c.nightCanvas : c.canvas);
+  const canvasBg = isDark ? c.nightCanvas : c.canvas;
+  root.style.colorScheme = isDark ? 'dark' : 'light';
+  root.style.backgroundColor = canvasBg;
+  if (document.body) {
+    document.body.style.backgroundColor = canvasBg;
   }
+
+  // Replace meta[name="theme-color"] cleanly so iOS Safari & standalone PWA repaint the status bar immediately
+  const head = document.head;
+  if (head) {
+    document.querySelectorAll('meta[name="theme-color"]').forEach((el) => el.remove());
+    const meta = document.createElement('meta');
+    meta.name = 'theme-color';
+    meta.content = canvasBg;
+    head.appendChild(meta);
+  }
+
+  updateDynamicBrandIcons(palette, resolvedTheme);
 }

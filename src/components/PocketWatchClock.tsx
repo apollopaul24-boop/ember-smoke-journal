@@ -18,6 +18,8 @@ import {
 
 export type PocketWatchDisplayMode = 'auto' | 'countdown' | 'stopwatch';
 
+export const CELEBRATION_DURATION_MS = 2650;
+
 interface PocketWatchClockProps {
   size?: number;
   theme: ResolvedTheme;
@@ -30,6 +32,8 @@ interface PocketWatchClockProps {
   stopwatch?: StopwatchState | null;
   /** Progress [0..1] toward target interval when idle */
   intervalProgress: number;
+  /** Wall-clock timestamp when countdown-complete celebration began (replays on foreground return) */
+  celebrationStartedAtMs?: number | null;
   reducedMotion?: boolean;
   className?: string;
 }
@@ -118,10 +122,12 @@ export function PocketWatchClock({
   activeTimer,
   stopwatch = null,
   intervalProgress,
+  celebrationStartedAtMs = null,
   reducedMotion = false,
   className = '',
 }: PocketWatchClockProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const haloCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const propsRef = useRef({
     size,
     theme,
@@ -130,6 +136,7 @@ export function PocketWatchClock({
     activeTimer,
     stopwatch,
     intervalProgress,
+    celebrationStartedAtMs,
     reducedMotion,
   });
 
@@ -141,6 +148,7 @@ export function PocketWatchClock({
     activeTimer,
     stopwatch,
     intervalProgress,
+    celebrationStartedAtMs,
     reducedMotion,
   };
 
@@ -159,11 +167,17 @@ export function PocketWatchClock({
         activeTimer: curTimer,
         stopwatch: curSw,
         intervalProgress: curIntervalProg,
+        celebrationStartedAtMs: curCelebStart,
         reducedMotion: curReduced,
       } = propsRef.current;
 
+      const nowMsPre = Date.now();
+      const isCelebrating =
+        curCelebStart !== null &&
+        nowMsPre >= curCelebStart &&
+        nowMsPre - curCelebStart <= CELEBRATION_DURATION_MS;
       const swRunning = Boolean(curSw && isStopwatchRunning(curSw));
-      const frameBudget = curSize >= 96 || swRunning ? 28 : 50;
+      const frameBudget = isCelebrating ? 16 : curSize >= 96 || swRunning ? 28 : 50;
       if (lastDrawMs > 0 && nowPerf - lastDrawMs < frameBudget) {
         rafId = window.requestAnimationFrame(drawFrame);
         return;
@@ -224,9 +238,20 @@ export function PocketWatchClock({
       const cx = 101;
       const cy = 115;
 
+      const celebElapsedSec = isCelebrating && curCelebStart !== null ? (nowMs - curCelebStart) / 1000 : -1;
+      const celebBounceScale =
+        !curReduced && celebElapsedSec >= 0 && celebElapsedSec < 0.56
+          ? 1 + Math.sin((celebElapsedSec / 0.56) * Math.PI) * 0.085
+          : 1;
+
       ctx.save();
       ctx.scale((curSize * dpr) / 200, (curSize * dpr) / 200);
       ctx.clearRect(0, 0, 200, 200);
+      if (celebBounceScale !== 1) {
+        ctx.translate(100, 108);
+        ctx.scale(celebBounceScale, celebBounceScale);
+        ctx.translate(-100, -108);
+      }
 
       // 1. Top breakout pocket-watch crown neck & dry-brush loop
       drawPaperCutPoly(
@@ -261,6 +286,14 @@ export function PocketWatchClock({
       drawFacetedDisc(ctx, cx, cy, 45, 11, -0.18, paperColor, 43);
 
       // 4. Real-time matte sector wedge inside dial
+      if (celebElapsedSec >= 0 && celebElapsedSec < 1.35) {
+        // Gentle warm matte completion bloom across the dial face
+        const bloomFade = Math.pow(1 - celebElapsedSec / 1.35, 1.5);
+        ctx.save();
+        ctx.globalAlpha = bloomFade * (isDark ? 0.34 : 0.25);
+        drawOrganicPebble(ctx, cx, cy, 41, 40, -0.1, accentColor, 46);
+        ctx.restore();
+      }
       if (resolvedFace === 'stopwatch') {
         // Clockwise current-minute progress sweep (0 -> 60s)
         const secFrac = (swElapsedMs % 60000) / 60000;
@@ -490,6 +523,94 @@ export function PocketWatchClock({
 
       ctx.restore();
 
+      // 8. Companion outer halo canvas: hand-drawn matte ripples + radiating dry-brush star sparks
+      const haloCanvas = haloCanvasRef.current;
+      if (haloCanvas) {
+        const haloSize = Math.round(curSize * 2.35);
+        const haloPx = Math.round(haloSize * dpr);
+        if (haloCanvas.width !== haloPx || haloCanvas.height !== haloPx) {
+          haloCanvas.width = haloPx;
+          haloCanvas.height = haloPx;
+        }
+        const hctx = haloCanvas.getContext('2d');
+        if (hctx) {
+          hctx.save();
+          hctx.clearRect(0, 0, haloPx, haloPx);
+          if (celebElapsedSec >= 0 && celebElapsedSec <= CELEBRATION_DURATION_MS / 1000) {
+            hctx.scale((haloSize * dpr) / 470, (haloSize * dpr) / 470);
+            const hcx = 235;
+            const hcy = 248;
+
+            // Ripple 1: Primary dry-brush theme ring blooming gracefully outward (0.0s -> 2.15s)
+            const r1Prog = Math.min(1, celebElapsedSec / 2.15);
+            if (r1Prog < 1) {
+              const r1Ease = 1 - Math.pow(1 - r1Prog, 3);
+              const r1Radius = 74 + r1Ease * 108;
+              const r1Alpha = Math.pow(1 - r1Prog, 1.45) * (isDark ? 0.82 : 0.72);
+              const r1Pts = sampleArc(hcx, hcy, r1Radius, r1Radius * 0.96, -Math.PI * 0.65, Math.PI * 1.42, 42, 301, 0.032);
+              drawDryBrushStroke(hctx, r1Pts, {
+                width: Math.max(2.0, 6.4 - r1Ease * 3.8),
+                seed: 302,
+                color: accentColor,
+                alpha: r1Alpha,
+                bristles: 5,
+                taperStart: 0.12,
+                taperEnd: 0.14,
+              });
+            }
+
+            // Ripple 2: Secondary whisper ring delayed +0.24s (skipped in reducedMotion)
+            if (!curReduced && celebElapsedSec > 0.24) {
+              const r2Prog = Math.min(1, (celebElapsedSec - 0.24) / 2.3);
+              if (r2Prog < 1) {
+                const r2Ease = 1 - Math.pow(1 - r2Prog, 2.8);
+                const r2Radius = 68 + r2Ease * 96;
+                const r2Alpha = Math.pow(1 - r2Prog, 1.55) * (isDark ? 0.58 : 0.52);
+                const r2Pts = sampleArc(hcx, hcy, r2Radius, r2Radius * 1.03, Math.PI * 0.15, Math.PI * 2.02, 36, 305, 0.036);
+                drawDryBrushStroke(hctx, r2Pts, {
+                  width: Math.max(1.6, 4.6 - r2Ease * 2.6),
+                  seed: 306,
+                  color: stageColor,
+                  alpha: r2Alpha,
+                  bristles: 4,
+                  taperStart: 0.14,
+                  taperEnd: 0.16,
+                });
+              }
+            }
+
+            // 7 Radiating dry-brush star sparks ("干笔星芒", 0.06s -> 1.95s)
+            if (!curReduced && celebElapsedSec > 0.05 && celebElapsedSec < 2.0) {
+              const spProg = Math.min(1, (celebElapsedSec - 0.05) / 1.92);
+              const spEase = 1 - Math.pow(1 - spProg, 3);
+              const fadeIn = Math.min(1, (celebElapsedSec - 0.05) / 0.14);
+              const fadeOut = Math.pow(1 - spProg, 1.5);
+              const spAlpha = fadeIn * fadeOut * 0.92;
+              const sparkAngles = [-2.22, -1.52, -0.76, -0.08, 0.68, 1.56, 2.48];
+
+              sparkAngles.forEach((angle, idx) => {
+                const innerR = 80 + spEase * (64 + (idx % 2) * 14);
+                const len = (18 + (idx % 3) * 7) * (1 - spProg * 0.42);
+                const outerR = innerR + len;
+                const isAccent = idx % 2 === 1;
+                drawInkTick(
+                  hctx,
+                  hcx + Math.cos(angle) * innerR,
+                  hcy + Math.sin(angle) * innerR,
+                  hcx + Math.cos(angle) * outerR,
+                  hcy + Math.sin(angle) * outerR,
+                  Math.max(2.0, (isAccent ? 5.2 : 4.4) * (1 - spProg * 0.35)),
+                  320 + idx * 7,
+                  spAlpha,
+                  isAccent ? accentColor : inkColor
+                );
+              });
+            }
+          }
+          hctx.restore();
+        }
+      }
+
       rafId = window.requestAnimationFrame(drawFrame);
     };
 
@@ -497,12 +618,24 @@ export function PocketWatchClock({
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
+  const haloSize = Math.round(size * 2.35);
+
   return (
-    <canvas
-      ref={canvasRef}
+    <span
+      className={`relative inline-flex shrink-0 items-center justify-center ${className}`}
       style={{ width: size, height: size }}
-      className={`block shrink-0 ${className}`}
       aria-hidden="true"
-    />
+    >
+      <canvas
+        ref={haloCanvasRef}
+        style={{ width: haloSize, height: haloSize }}
+        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
+      />
+      <canvas
+        ref={canvasRef}
+        style={{ width: size, height: size }}
+        className="relative z-10 block shrink-0"
+      />
+    </span>
   );
 }

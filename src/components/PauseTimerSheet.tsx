@@ -32,6 +32,7 @@ interface PauseTimerSheetProps {
   targetIntervalMin: number;
   activeTimer: ActivePauseTimer | null;
   completedPauseMin: number | null;
+  celebrationStartedAtMs?: number | null;
   stopwatch: StopwatchState;
   theme: ResolvedTheme;
   palette: ThemePaletteDefinition;
@@ -54,6 +55,7 @@ export function PauseTimerSheet({
   targetIntervalMin,
   activeTimer,
   completedPauseMin,
+  celebrationStartedAtMs = null,
   stopwatch,
   theme,
   palette,
@@ -203,6 +205,7 @@ export function PauseTimerSheet({
                 activeTimer={activeTimer}
                 stopwatch={stopwatch}
                 intervalProgress={intervalProgress}
+                celebrationStartedAtMs={celebrationStartedAtMs}
                 reducedMotion={reducedMotion}
               />
 

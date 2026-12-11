@@ -207,6 +207,7 @@ export function AppShell({
 
   return (
     <div className="min-h-dvh w-full bg-[var(--paper-canvas)] text-[var(--ink-primary)] transition-colors duration-200 lg:flex">
+      <div className="ios-pwa-top-guard" aria-hidden="true" />
       {/* DESKTOP CLAUDE.AI-LINEAGE LEFT SIDEBAR */}
       <aside className="hidden lg:flex lg:w-[272px] lg:shrink-0 lg:flex-col lg:border-r lg:border-[var(--paper-hairline)] lg:bg-[var(--paper-sidebar)] lg:px-5 lg:py-7 transition-colors duration-200">
         <div className="flex items-center justify-between gap-2">
@@ -309,8 +310,8 @@ export function AppShell({
 
       {/* MAIN WORKSPACE */}
       <div className="flex min-h-dvh flex-1 flex-col">
-        {/* MOBILE TOP BAR (< 1024px) — Quiet 2-control right cluster: Appearance Orb + Fine Sliders Settings */}
-        <header className="pt-safe sticky top-0 z-20 bg-[var(--paper-canvas)]/95 backdrop-blur-xs transition-colors duration-200 lg:hidden">
+        {/* MOBILE TOP BAR (< 1024px) — Opaque theme canvas through safe-area-inset-top for seamless iOS PWA status bar */}
+        <header className="pt-safe sticky top-0 z-20 bg-[var(--paper-canvas)] transition-colors duration-200 lg:hidden">
           <div className="mx-auto flex max-w-[440px] items-center justify-between px-5 py-3">
             <button
               type="button"

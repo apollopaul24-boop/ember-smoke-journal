@@ -53,7 +53,7 @@ import {
 } from '../engine/stopwatch';
 import { soundEngine } from '../engine/soundEngine';
 import { PauseTimerSheet, type TimerSheetTab } from './PauseTimerSheet';
-import { PocketWatchClock } from './PocketWatchClock';
+import { CELEBRATION_DURATION_MS, PocketWatchClock } from './PocketWatchClock';
 
 const ACTIVE_BURN_STORAGE_KEY = 'ember_active_burn_v1';
 const CHARGE_DURATION_MS = 560;
@@ -139,9 +139,15 @@ export function StageView({
     loadPersistedPauseTimer()
   );
   const [completedPauseMin, setCompletedPauseMin] = useState<number | null>(null);
+  const [celebrationStartedAtMs, setCelebrationStartedAtMs] = useState<number | null>(null);
+  const [isPageVisible, setIsPageVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  );
   const [stopwatch, setStopwatch] = useState<StopwatchState>(() => loadPersistedStopwatch());
   const [timerSheetOpen, setTimerSheetOpen] = useState(false);
   const [timerSheetTab, setTimerSheetTab] = useState<TimerSheetTab>('countdown');
+  const celebratedTimerEndRef = useRef<number | null>(null);
+  const pendingCelebrationTimeoutRef = useRef<number | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -220,20 +226,56 @@ export function StageView({
     return () => window.clearInterval(id);
   }, [swRunning, activePauseTimer, timerSheetOpen]);
 
-  // Evaluate wall-clock pause timer completion accurately (foreground chime, silent after background sleep)
+  // Evaluate wall-clock pause timer completion ONLY while visible so timers finishing in
+  // background/screen-lock replay the full ripple + dry-brush spark ritual the moment user returns!
   useEffect(() => {
-    if (!activePauseTimer) return;
+    if (!activePauseTimer || !isPageVisible) return;
     const status = evaluatePauseTimer(activePauseTimer, nowMs);
-    if (status.isFinished) {
-      const mins = Math.max(1, Math.round(activePauseTimer.durationSec / 60));
+    if (!status.isFinished) return;
+    if (celebratedTimerEndRef.current === activePauseTimer.endsAtMs) return;
+    celebratedTimerEndRef.current = activePauseTimer.endsAtMs;
+
+    const mins = Math.max(1, Math.round(activePauseTimer.durationSec / 60));
+    const finishedWhileAway = nowMs - status.completedAtMs >= 1500;
+
+    const fireCompletionRitual = () => {
       savePersistedPauseTimer(null);
       setActivePauseTimer(null);
       setCompletedPauseMin(mins);
-      if (nowMs - status.completedAtMs < 4000) {
-        soundEngine.playTimerChime();
+      setCelebrationStartedAtMs(Date.now());
+      soundEngine.playTimerChime();
+    };
+
+    if (finishedWhileAway) {
+      // Brief 280ms settle after iOS app launch / unlock so the user watches the entire bloom
+      if (pendingCelebrationTimeoutRef.current !== null) {
+        window.clearTimeout(pendingCelebrationTimeoutRef.current);
       }
+      pendingCelebrationTimeoutRef.current = window.setTimeout(() => {
+        pendingCelebrationTimeoutRef.current = null;
+        fireCompletionRitual();
+      }, 280);
+      return;
     }
-  }, [activePauseTimer, nowMs]);
+    fireCompletionRitual();
+  }, [activePauseTimer, nowMs, isPageVisible]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingCelebrationTimeoutRef.current !== null) {
+        window.clearTimeout(pendingCelebrationTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  // Auto-clear celebration state once the 2.65s hand-drawn ripple + sparks finish
+  useEffect(() => {
+    if (celebrationStartedAtMs === null) return;
+    const tid = window.setTimeout(() => {
+      setCelebrationStartedAtMs(null);
+    }, CELEBRATION_DURATION_MS + 180);
+    return () => window.clearTimeout(tid);
+  }, [celebrationStartedAtMs]);
 
   useEffect(() => {
     engineRef.current.phase = phase;
@@ -392,9 +434,11 @@ export function StageView({
     };
     const onResume = () => {
       if (document.visibilityState === 'hidden') {
+        setIsPageVisible(false);
         cancelHoldOnInterrupt();
         return;
       }
+      setIsPageVisible(true);
       setNowMs(Date.now());
       if (activeSessionRef.current) {
         syncFromWallClock();
@@ -426,6 +470,7 @@ export function StageView({
     savePersistedPauseTimer(null);
     setActivePauseTimer(null);
     setCompletedPauseMin(null);
+    setCelebrationStartedAtMs(null);
     setTimerSheetOpen(false);
     lastAutoAshMarkRef.current = 0;
     lastBoostSaveMsRef.current = performance.now();
@@ -862,7 +907,9 @@ export function StageView({
     const now = Date.now();
     const timer = createPauseTimer(durationMin, now);
     savePersistedPauseTimer(timer);
+    celebratedTimerEndRef.current = null;
     setCompletedPauseMin(null);
+    setCelebrationStartedAtMs(null);
     setActivePauseTimer(timer);
     setNowMs(now);
   }, []);
@@ -1022,6 +1069,7 @@ export function StageView({
                   activeTimer={activePauseTimer}
                   stopwatch={stopwatch}
                   intervalProgress={intervalProgress}
+                  celebrationStartedAtMs={celebrationStartedAtMs}
                   reducedMotion={prefersReducedMotion || settings.reducedBoil}
                 />
               </button>
@@ -1044,9 +1092,15 @@ export function StageView({
                   {swRunning ? '秒表计时中' : '秒表已暂停'} · {formatStopwatchTenth(swElapsedMs)}
                 </button>
               ) : completedPauseMin !== null ? (
-                <p className="text-[12.5px] font-medium text-[var(--clay-deep)]">
+                <motion.p
+                  key={`completed-${completedPauseMin}-${celebrationStartedAtMs ?? 'idle'}`}
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.42, ease: 'easeOut' }}
+                  className="text-[12.5px] font-medium text-[var(--clay-deep)]"
+                >
                   已稳稳度过 {completedPauseMin} 分钟 · 此刻更从容
-                </p>
+                </motion.p>
               ) : (
                 <p className="text-[12.5px] text-[var(--ink-muted)]">
                   {isOverQuota
@@ -1443,6 +1497,7 @@ export function StageView({
         targetIntervalMin={settings.targetIntervalMin}
         activeTimer={activePauseTimer}
         completedPauseMin={completedPauseMin}
+        celebrationStartedAtMs={celebrationStartedAtMs}
         stopwatch={stopwatch}
         theme={resolvedTheme}
         palette={activePalette}
