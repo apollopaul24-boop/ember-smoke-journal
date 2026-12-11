@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Plus, X } from 'lucide-react';
+import { Flag, Pause, Play, Plus, RotateCcw, X } from 'lucide-react';
 import type { ResolvedTheme, ThemePaletteDefinition } from '../types/ember';
 import {
   computeIdealRemainingMin,
@@ -8,45 +8,74 @@ import {
   formatElapsedPrecise,
   type ActivePauseTimer,
 } from '../engine/pauseTimer';
+import {
+  formatStopwatchTenth,
+  getStopwatchElapsedMs,
+  isStopwatchRunning,
+  type StopwatchState,
+} from '../engine/stopwatch';
 import { formatDurationClock, formatTimeHHMM } from '../utils/analytics';
 import { soundEngine } from '../engine/soundEngine';
-import { EditorialSlider } from './EditorialSlider';
+import { EditorialSlider, EditorialSlidingTrack } from './EditorialSlider';
 import { PocketWatchClock } from './PocketWatchClock';
 
 const QUICK_MINUTES = [5, 10, 15, 30] as const;
 
+export type TimerSheetTab = 'countdown' | 'stopwatch';
+
 interface PauseTimerSheetProps {
   open: boolean;
+  initialTab?: TimerSheetTab;
   onClose: () => void;
   nowMs: number;
   sinceLastMs: number | null;
   targetIntervalMin: number;
   activeTimer: ActivePauseTimer | null;
   completedPauseMin: number | null;
+  stopwatch: StopwatchState;
   theme: ResolvedTheme;
   palette: ThemePaletteDefinition;
   reducedMotion: boolean;
   onStartTimer: (durationMin: number) => void;
   onExtendTimer: (extraMin: number) => void;
   onCancelTimer: () => void;
+  onStartStopwatch: () => void;
+  onPauseStopwatch: () => void;
+  onLapStopwatch: () => void;
+  onResetStopwatch: () => void;
 }
 
 export function PauseTimerSheet({
   open,
+  initialTab = 'countdown',
   onClose,
   nowMs,
   sinceLastMs,
   targetIntervalMin,
   activeTimer,
   completedPauseMin,
+  stopwatch,
   theme,
   palette,
   reducedMotion,
   onStartTimer,
   onExtendTimer,
   onCancelTimer,
+  onStartStopwatch,
+  onPauseStopwatch,
+  onLapStopwatch,
+  onResetStopwatch,
 }: PauseTimerSheetProps) {
   const [selectedMin, setSelectedMin] = useState(15);
+  const [tab, setTab] = useState<TimerSheetTab>(initialTab);
+  const [liveTickMs, setLiveTickMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+      setLiveTickMs(Date.now());
+    }
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -57,8 +86,31 @@ export function PauseTimerSheet({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  const swRunning = isStopwatchRunning(stopwatch);
+
+  // Smooth ~20fps readout tick while stopwatch tab is visibly running so 0.1s digits stay silky
+  useEffect(() => {
+    if (!open || tab !== 'stopwatch' || !swRunning) return;
+    let rafId = 0;
+    let lastUpdate = 0;
+    const step = (ts: number) => {
+      if (ts - lastUpdate >= 45) {
+        lastUpdate = ts;
+        setLiveTickMs(Date.now());
+      }
+      rafId = window.requestAnimationFrame(step);
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [open, tab, swRunning]);
+
+  const effectiveNowMs = tab === 'stopwatch' && swRunning ? Math.max(nowMs, liveTickMs) : nowMs;
+  const swElapsedMs = getStopwatchElapsedMs(stopwatch, effectiveNowMs);
+  const swFormatted = formatStopwatchTenth(swElapsedMs);
+  const [swMain, swTenth] = swFormatted.split('.');
+
   const timerStatus = activeTimer ? evaluatePauseTimer(activeTimer, nowMs) : null;
-  const isRunning = Boolean(timerStatus && !timerStatus.isFinished);
+  const isCountdownRunning = Boolean(timerStatus && !timerStatus.isFinished);
   const idealRemainingMin = computeIdealRemainingMin(sinceLastMs, targetIntervalMin);
   const intervalProgress =
     sinceLastMs !== null && targetIntervalMin > 0
@@ -86,7 +138,7 @@ export function PauseTimerSheet({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 18, scale: 0.985 }}
             transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-            className="pb-safe w-full max-w-[430px] rounded-t-[26px] border border-[var(--paper-hairline)] bg-[var(--paper-surface)] px-5 pt-5 pb-6 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.28)] sm:rounded-[26px]"
+            className="pb-safe max-h-[90dvh] w-full max-w-[430px] overflow-y-auto rounded-t-[26px] border border-[var(--paper-hairline)] bg-[var(--paper-surface)] px-5 pt-5 pb-6 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.28)] sm:rounded-[26px]"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
@@ -96,10 +148,22 @@ export function PauseTimerSheet({
                   id="pause-timer-title"
                   className="font-editorial text-[21px] font-medium leading-tight text-[var(--ink-primary)]"
                 >
-                  静候片刻 · <span className="italic font-normal text-[var(--ink-secondary)]">Pause</span>
+                  {tab === 'stopwatch' ? (
+                    <>
+                      秒表计时 · <span className="italic font-normal text-[var(--ink-secondary)]">Chronograph</span>
+                    </>
+                  ) : (
+                    <>
+                      静候片刻 · <span className="italic font-normal text-[var(--ink-secondary)]">Pause</span>
+                    </>
+                  )}
                 </h2>
                 <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
-                  {isRunning ? '顺应真实时间缓步走表，随时可自由决定' : '给烟瘾一点退潮的时间，不必苛责自己'}
+                  {tab === 'stopwatch'
+                    ? '60 格手绘机械秒表盘 · 精确至 0.1 秒，后台不丢秒'
+                    : isCountdownRunning
+                      ? '顺应真实时间缓步走表，随时可自由决定'
+                      : '给烟瘾一点退潮的时间，不必苛责自己'}
                 </p>
               </div>
               <button
@@ -112,18 +176,54 @@ export function PauseTimerSheet({
               </button>
             </div>
 
+            {/* Dual Mode Switcher: 倒计时 | 秒表 */}
+            <div className="mt-3.5 flex justify-center">
+              <EditorialSlidingTrack<TimerSheetTab>
+                layoutGroupId="pocket-watch-mode"
+                value={tab}
+                options={[
+                  { value: 'countdown', label: isCountdownRunning ? '倒计时 · 运行中' : '倒计时' },
+                  { value: 'stopwatch', label: swRunning ? '秒表 · 计时中' : '秒表' },
+                ]}
+                onChange={(next) => {
+                  soundEngine.playSliderTick();
+                  setTab(next);
+                  setLiveTickMs(Date.now());
+                }}
+              />
+            </div>
+
             {/* Live Precision C1 Pocket Watch Art Tile */}
             <div className="mt-4 flex flex-col items-center rounded-[20px] bg-[var(--paper-oatmeal)] px-5 py-5 text-center">
               <PocketWatchClock
-                size={124}
+                size={126}
                 theme={theme}
                 palette={palette}
+                displayMode={tab}
                 activeTimer={activeTimer}
+                stopwatch={stopwatch}
                 intervalProgress={intervalProgress}
                 reducedMotion={reducedMotion}
               />
 
-              {isRunning && timerStatus && activeTimer ? (
+              {tab === 'stopwatch' ? (
+                <div className="mt-3">
+                  <div
+                    className="font-editorial text-[40px] leading-none font-medium tabular-nums tracking-[-0.02em] text-[var(--ink-primary)]"
+                    aria-live="off"
+                  >
+                    <span>{swMain}</span>
+                    <span className="text-[28px] text-[var(--clay-primary)]">.{swTenth}</span>
+                  </div>
+                  <p className="mt-2 text-[12px] text-[var(--ink-secondary)]">
+                    {swRunning
+                      ? '顺时针精准走秒中 · 可随时计次或收起后台继续'
+                      : swElapsedMs > 0
+                        ? `已暂停 · 共记录 ${stopwatch.laps.length} 次分段`
+                        : '轻点开始，精确感知每一秒的流逝'}
+                  </p>
+                </div>
+              ) : isCountdownRunning && timerStatus && activeTimer ? (
                 <div className="mt-3">
                   <div className="font-editorial text-[38px] leading-none font-medium tabular-nums tracking-[-0.02em] text-[var(--ink-primary)]">
                     {formatDurationClock(timerStatus.remainingSec)}
@@ -166,8 +266,100 @@ export function PauseTimerSheet({
               )}
             </div>
 
-            {/* Controls */}
-            {isRunning ? (
+            {/* Bottom Controls */}
+            {tab === 'stopwatch' ? (
+              <div className="mt-4">
+                {swRunning ? (
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playSliderTick();
+                        onLapStopwatch();
+                      }}
+                      className="inline-flex h-12 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-canvas)] text-[14px] font-medium text-[var(--ink-primary)] hover:border-[var(--clay-border)] hover:bg-[var(--clay-tint)] active:scale-[0.98] transition"
+                    >
+                      <Flag className="h-3.5 w-3.5 text-[var(--clay-primary)]" />
+                      <span>计次</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playSliderTick();
+                        onPauseStopwatch();
+                      }}
+                      className="inline-flex h-12 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--clay-primary)] text-[14px] font-medium text-[#FAF9F5] hover:bg-[var(--clay-hover)] active:scale-[0.98] transition"
+                    >
+                      <Pause className="h-3.5 w-3.5" />
+                      <span>暂停</span>
+                    </button>
+                  </div>
+                ) : swElapsedMs > 0 ? (
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playSliderTick();
+                        onResetStopwatch();
+                      }}
+                      className="inline-flex h-12 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--paper-recessed)] text-[14px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] active:scale-[0.98] transition"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>归零</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playSliderTick();
+                        onStartStopwatch();
+                      }}
+                      className="inline-flex h-12 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--cta-bg)] text-[14px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] active:scale-[0.98] transition"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>继续</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playSliderTick();
+                      onStartStopwatch();
+                    }}
+                    className="inline-flex h-12 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--cta-bg)] px-6 text-[14.5px] font-medium tracking-[0.02em] text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] active:scale-[0.985] transition"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    <span>开始秒表</span>
+                  </button>
+                )}
+
+                {stopwatch.laps.length > 0 && (
+                  <div className="mt-4 rounded-[16px] border border-[var(--paper-hairline)] bg-[var(--paper-canvas)] px-3.5 py-2.5">
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--ink-muted)]">
+                      <span>计次记录</span>
+                      <span>分段 / 累计</span>
+                    </div>
+                    <ul className="max-h-32 divide-y divide-[var(--paper-hairline)]/70 overflow-y-auto text-[12.5px] tabular-nums">
+                      {[...stopwatch.laps].reverse().map((lap) => (
+                        <li key={lap.index} className="flex items-center justify-between py-1.5">
+                          <span className="text-[var(--ink-muted)]">
+                            #{String(lap.index).padStart(2, '0')}
+                          </span>
+                          <div className="flex items-center gap-3">
+                            <span className="text-[var(--clay-deep)]">
+                              +{formatStopwatchTenth(lap.splitMs)}
+                            </span>
+                            <span className="font-medium text-[var(--ink-primary)]">
+                              {formatStopwatchTenth(lap.totalMs)}
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ) : isCountdownRunning ? (
               <div className="mt-5 flex items-center gap-2.5">
                 <button
                   type="button"

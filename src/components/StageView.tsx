@@ -39,8 +39,20 @@ import {
   savePersistedPauseTimer,
   type ActivePauseTimer,
 } from '../engine/pauseTimer';
+import {
+  formatStopwatchTenth,
+  getStopwatchElapsedMs,
+  isStopwatchRunning,
+  loadPersistedStopwatch,
+  pauseStopwatch,
+  recordStopwatchLap,
+  resetStopwatch,
+  savePersistedStopwatch,
+  startStopwatch,
+  type StopwatchState,
+} from '../engine/stopwatch';
 import { soundEngine } from '../engine/soundEngine';
-import { PauseTimerSheet } from './PauseTimerSheet';
+import { PauseTimerSheet, type TimerSheetTab } from './PauseTimerSheet';
 import { PocketWatchClock } from './PocketWatchClock';
 
 const ACTIVE_BURN_STORAGE_KEY = 'ember_active_burn_v1';
@@ -127,7 +139,9 @@ export function StageView({
     loadPersistedPauseTimer()
   );
   const [completedPauseMin, setCompletedPauseMin] = useState<number | null>(null);
+  const [stopwatch, setStopwatch] = useState<StopwatchState>(() => loadPersistedStopwatch());
   const [timerSheetOpen, setTimerSheetOpen] = useState(false);
+  const [timerSheetTab, setTimerSheetTab] = useState<TimerSheetTab>('countdown');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -198,11 +212,13 @@ export function StageView({
     return () => mq.removeEventListener('change', handler);
   }, []);
 
+  const swRunning = isStopwatchRunning(stopwatch);
+
   useEffect(() => {
-    const intervalMs = activePauseTimer || timerSheetOpen ? 500 : 10000;
+    const intervalMs = swRunning ? 100 : activePauseTimer || timerSheetOpen ? 500 : 10000;
     const id = window.setInterval(() => setNowMs(Date.now()), intervalMs);
     return () => window.clearInterval(id);
-  }, [activePauseTimer, timerSheetOpen]);
+  }, [swRunning, activePauseTimer, timerSheetOpen]);
 
   // Evaluate wall-clock pause timer completion accurately (foreground chime, silent after background sleep)
   useEffect(() => {
@@ -232,20 +248,23 @@ export function StageView({
     () => (activePauseTimer ? evaluatePauseTimer(activePauseTimer, nowMs) : null),
     [activePauseTimer, nowMs]
   );
+  const swElapsedMs = getStopwatchElapsedMs(stopwatch, nowMs);
 
-  // Update browser tab title during live burn or active craving-pause countdown
+  // Update browser tab title during live burn, pause countdown, or running stopwatch
   useEffect(() => {
     if (phase === 'burning' && burnMode === 'live') {
       document.title = `${formatDurationClock(burnElapsedSec)} · Ember`;
     } else if (activePauseStatus && !activePauseStatus.isFinished) {
       document.title = `${formatDurationClock(activePauseStatus.remainingSec)} 静候 · Ember`;
+    } else if (swRunning) {
+      document.title = `${formatDurationClock(Math.floor(swElapsedMs / 1000))} 秒表 · Ember`;
     } else {
       document.title = 'Ember · 余烬节律';
     }
     return () => {
       document.title = 'Ember · 余烬节律';
     };
-  }, [phase, burnMode, burnElapsedSec, activePauseStatus]);
+  }, [phase, burnMode, burnElapsedSec, activePauseStatus, swRunning, swElapsedMs]);
 
   useEffect(() => {
     if (phase !== 'resting' || !lastLoggedEntry) {
@@ -864,6 +883,60 @@ export function StageView({
     setActivePauseTimer(null);
   }, []);
 
+  const handleStartStopwatch = useCallback(() => {
+    const now = Date.now();
+    setStopwatch((prev) => {
+      const next = startStopwatch(prev, now);
+      savePersistedStopwatch(next);
+      return next;
+    });
+    setNowMs(now);
+  }, []);
+
+  const handlePauseStopwatch = useCallback(() => {
+    const now = Date.now();
+    setStopwatch((prev) => {
+      const next = pauseStopwatch(prev, now);
+      savePersistedStopwatch(next);
+      return next;
+    });
+    setNowMs(now);
+  }, []);
+
+  const handleLapStopwatch = useCallback(() => {
+    const now = Date.now();
+    setStopwatch((prev) => {
+      const next = recordStopwatchLap(prev, now);
+      savePersistedStopwatch(next);
+      return next;
+    });
+    setNowMs(now);
+  }, []);
+
+  const handleResetStopwatch = useCallback(() => {
+    const next = resetStopwatch();
+    savePersistedStopwatch(next);
+    setStopwatch(next);
+    setNowMs(Date.now());
+  }, []);
+
+  const openTimerSheet = useCallback(
+    (preferredTab?: TimerSheetTab) => {
+      soundEngine.playSliderTick();
+      if (preferredTab) {
+        setTimerSheetTab(preferredTab);
+      } else if (activePauseStatus && !activePauseStatus.isFinished) {
+        setTimerSheetTab('countdown');
+      } else if (swRunning || swElapsedMs > 0) {
+        setTimerSheetTab('stopwatch');
+      } else {
+        setTimerSheetTab('countdown');
+      }
+      setTimerSheetOpen(true);
+    },
+    [activePauseStatus, swRunning, swElapsedMs]
+  );
+
   const sinceLastMs = computeSinceLastMs(entries, nowMs);
   const intervalProgress =
     sinceLastMs !== null && settings.targetIntervalMin > 0
@@ -924,27 +997,30 @@ export function StageView({
 
               <button
                 type="button"
-                onClick={() => {
-                  soundEngine.playSliderTick();
-                  setTimerSheetOpen(true);
-                }}
+                onClick={() => openTimerSheet()}
                 className="group relative flex shrink-0 items-center justify-center rounded-full p-1 transition-transform hover:scale-[1.05] active:scale-[0.95]"
                 aria-label={
                   activePauseStatus && !activePauseStatus.isFinished
                     ? `静候倒计时进行中，剩余 ${formatDurationClock(activePauseStatus.remainingSec)}，轻点查看`
-                    : '打开手绘怀表计时器'
+                    : swRunning
+                      ? `秒表计时中 ${formatStopwatchTenth(swElapsedMs)}，轻点查看`
+                      : '打开手绘怀表计时与秒表'
                 }
                 title={
                   activePauseStatus && !activePauseStatus.isFinished
                     ? `再忍片刻 · 还剩 ${formatDurationClock(activePauseStatus.remainingSec)}`
-                    : '静候计时 · Pause'
+                    : swRunning
+                      ? `秒表计时中 · ${formatStopwatchTenth(swElapsedMs)}`
+                      : '静候计时 · 秒表'
                 }
               >
                 <PocketWatchClock
                   size={56}
                   theme={resolvedTheme}
                   palette={activePalette}
+                  displayMode="auto"
                   activeTimer={activePauseTimer}
+                  stopwatch={stopwatch}
                   intervalProgress={intervalProgress}
                   reducedMotion={prefersReducedMotion || settings.reducedBoil}
                 />
@@ -954,13 +1030,18 @@ export function StageView({
               {activePauseStatus && !activePauseStatus.isFinished ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    soundEngine.playSliderTick();
-                    setTimerSheetOpen(true);
-                  }}
+                  onClick={() => openTimerSheet('countdown')}
                   className="text-left text-[12.5px] font-medium tabular-nums text-[var(--clay-deep)] hover:underline"
                 >
                   再忍片刻 · 还剩 {formatDurationClock(activePauseStatus.remainingSec)}
+                </button>
+              ) : swRunning || swElapsedMs > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => openTimerSheet('stopwatch')}
+                  className="text-left text-[12.5px] font-medium tabular-nums text-[var(--clay-deep)] hover:underline"
+                >
+                  {swRunning ? '秒表计时中' : '秒表已暂停'} · {formatStopwatchTenth(swElapsedMs)}
                 </button>
               ) : completedPauseMin !== null ? (
                 <p className="text-[12.5px] font-medium text-[var(--clay-deep)]">
@@ -1355,18 +1436,24 @@ export function StageView({
 
       <PauseTimerSheet
         open={timerSheetOpen}
+        initialTab={timerSheetTab}
         onClose={() => setTimerSheetOpen(false)}
         nowMs={nowMs}
         sinceLastMs={sinceLastMs}
         targetIntervalMin={settings.targetIntervalMin}
         activeTimer={activePauseTimer}
         completedPauseMin={completedPauseMin}
+        stopwatch={stopwatch}
         theme={resolvedTheme}
         palette={activePalette}
         reducedMotion={prefersReducedMotion || settings.reducedBoil}
         onStartTimer={handleStartPauseTimer}
         onExtendTimer={handleExtendPauseTimer}
         onCancelTimer={handleCancelPauseTimer}
+        onStartStopwatch={handleStartStopwatch}
+        onPauseStopwatch={handlePauseStopwatch}
+        onLapStopwatch={handleLapStopwatch}
+        onResetStopwatch={handleResetStopwatch}
       />
     </div>
   );
