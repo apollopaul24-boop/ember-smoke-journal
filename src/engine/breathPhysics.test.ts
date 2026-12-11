@@ -36,27 +36,33 @@ function advanceFrames(
 }
 
 describe('Ember continuous inhale-exhale breath physics', () => {
-  it('climbs smoothly over ~3.5s, tightens smoke while inhaling, and holds peak tremor until release', () => {
+  it('responds immediately within 0.2s and clearly separates 0.5s / 1.5s / 3.5s inhale tiers', () => {
     const state = createBreathState();
     beginBreathInhale(state);
 
-    // After 0.5s: gentle responsive start
-    advanceFrames(state, 0.5);
-    expect(state.inhaleDepth).toBeGreaterThan(0.05);
-    expect(state.inhaleDepth).toBeLessThan(0.2);
-    expect(state.smokeTighten).toBeGreaterThan(0.2);
+    // Within 0.2s: immediate tactile catch (> 10%)
+    advanceFrames(state, 0.2);
+    expect(state.inhaleDepth).toBeGreaterThan(0.11);
+    expect(state.emberHeat).toBeGreaterThan(0.08);
+    expect(state.smokeTighten).toBeGreaterThan(0.18);
 
-    // After 1.75s total (halfway): smooth mid-build
-    advanceFrames(state, 1.25);
-    const midDepth = state.inhaleDepth;
-    expect(midDepth).toBeGreaterThan(0.42);
-    expect(midDepth).toBeLessThan(0.58);
+    // At 0.5s total (Tier 1 light hold): ~25%
+    advanceFrames(state, 0.3);
+    const tier1 = state.inhaleDepth;
+    expect(tier1).toBeGreaterThan(0.22);
+    expect(tier1).toBeLessThan(0.32);
 
-    // After 3.5s total: reaches full depth
-    advanceFrames(state, 1.75);
+    // At 1.5s total (Tier 2 medium hold): ~55%
+    advanceFrames(state, 1.0);
+    const tier2 = state.inhaleDepth;
+    expect(tier2).toBeGreaterThan(0.50);
+    expect(tier2).toBeLessThan(0.62);
+
+    // At 3.5s total (Tier 3 full deep drag): 100%
+    advanceFrames(state, 2.0);
     expect(state.inhaleDepth).toBeCloseTo(1, 3);
-    expect(state.emberHeat).toBeGreaterThan(0.95);
-    expect(state.smokeTighten).toBeGreaterThan(0.95);
+    expect(state.emberHeat).toBeGreaterThan(0.97);
+    expect(state.smokeTighten).toBeGreaterThan(0.97);
 
     // Holding past saturation keeps full depth with subtle tremor until actively released
     advanceFrames(state, 0.6);
@@ -70,10 +76,10 @@ describe('Ember continuous inhale-exhale breath physics', () => {
   });
 
   it('transitions cleanly on release to slow 1.8-2.8s exhale cooldown and proportional smoke plumes', () => {
-    // Short 1s drag vs full 3.5s drag
+    // Tier 1 (0.5s light) vs Tier 3 (3.5s deep)
     const shortState = createBreathState();
     beginBreathInhale(shortState);
-    advanceFrames(shortState, 1.0);
+    advanceFrames(shortState, 0.5);
     const shortPeak = releaseBreathInhale(shortState);
 
     const deepState = createBreathState();
@@ -83,17 +89,17 @@ describe('Ember continuous inhale-exhale breath physics', () => {
 
     expect(shortPeak).not.toBeNull();
     expect(deepPeak).not.toBeNull();
-    expect(deepPeak!).toBeGreaterThan(shortPeak!);
+    expect(deepPeak!).toBeGreaterThan(shortPeak! * 2.5);
 
     // Exhale durations stay strictly inside 1.8s..2.8s and scale with depth
     expect(shortState.exhaleDurationSec).toBeGreaterThanOrEqual(EXHALE_MIN_DURATION_SEC);
     expect(deepState.exhaleDurationSec).toBeLessThanOrEqual(EXHALE_MAX_DURATION_SEC + 0.001);
     expect(deepState.exhaleDurationSec).toBeGreaterThan(shortState.exhaleDurationSec);
 
-    // Deep drag spawns both main cloud and trailing secondary wisp
+    // Light drag spawns 1 delicate plume; deep drag spawns dramatic dual-layer cloud
     expect(shortState.plumes.length).toBe(1);
     expect(deepState.plumes.length).toBe(2);
-    expect(deepState.plumes[0].widthBoost).toBeGreaterThan(shortState.plumes[0].widthBoost);
+    expect(deepState.plumes[0].widthBoost).toBeGreaterThan(shortState.plumes[0].widthBoost * 2);
 
     // After 0.3s into exhale: smoke tightening releases while exhale bloom swells lushly
     advanceFrames(deepState, 0.3);
@@ -107,13 +113,13 @@ describe('Ember continuous inhale-exhale breath physics', () => {
     expect(deepState.mode).toBe('exhaling');
 
     // Settles cleanly back to idle after full exhale + plumes clear
-    advanceFrames(deepState, 4.0);
+    advanceFrames(deepState, 4.4);
     expect(deepState.mode).toBe('idle');
     expect(deepState.emberHeat).toBe(0);
     expect(deepState.plumes).toHaveLength(0);
   });
 
-  it('gracefully supports quick taps (< 220ms) with a gentle micro-puff and delayed exhale', () => {
+  it('gracefully supports quick taps (< 200ms) with a gentle micro-puff and delayed exhale', () => {
     const state = createBreathState();
     beginBreathInhale(state);
     advanceFrames(state, 0.08);
@@ -122,9 +128,9 @@ describe('Ember continuous inhale-exhale breath physics', () => {
     expect(immediate).toBeNull();
     expect(state.quickTapRemainSec).toBeGreaterThan(0);
 
-    const { autoReleasedDepth } = advanceFrames(state, 0.3);
+    const { autoReleasedDepth } = advanceFrames(state, 0.28);
     expect(autoReleasedDepth).not.toBeNull();
-    expect(autoReleasedDepth!).toBeGreaterThanOrEqual(0.34);
+    expect(autoReleasedDepth!).toBeGreaterThanOrEqual(0.26);
     expect(state.mode).toBe('exhaling');
     expect(state.isUserExhale).toBe(true);
     expect(state.plumes.length).toBe(1);

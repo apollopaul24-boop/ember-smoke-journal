@@ -372,7 +372,7 @@ function drawBurningStage(
     const windShift = state.windBias * (w * 0.19) * Math.pow(u, 1.35);
     const x = emberX + primaryWave + secondaryCurl + plumeDisplacement + windShift;
     ribbonPts.push([x, y]);
-    widthMultipliers.push(Math.min(2.35, localWidthBoost));
+    widthMultipliers.push(Math.min(2.65, localWidthBoost));
 
     const wx = emberX + primaryWave * 0.88 - secondaryCurl * 0.6 + plumeDisplacement * 0.85 + windShift * 1.15;
     washPts.push([wx, y]);
@@ -426,8 +426,8 @@ function drawBurningStage(
   ctx.restore();
 
   // 1b. Seamless Continuous Dry-Brush Ribbon (tight & slender during inhale; generous & lush on exhale)
-  const ribbonBaseWidth = Math.max(4.6, 9.4 - tighten * 4.4 + exhale * 4.2);
-  const ribbonAlpha = Math.min(0.98, (isDark ? 0.85 : 0.94) - tighten * 0.12 + exhale * 0.06);
+  const ribbonBaseWidth = Math.max(4.2, 9.4 - tighten * 5.0 + exhale * 5.0);
+  const ribbonAlpha = Math.min(0.98, (isDark ? 0.85 : 0.94) - tighten * 0.14 + exhale * 0.06);
   drawContinuousSmokeRibbon(
     ctx,
     ribbonPts,
@@ -452,18 +452,18 @@ function drawBurningStage(
       [cx + halfW - 1, topY + 1],
       14
     ),
-    { width: 3.4 + heat * 1.4, seed: 740 + hb, alpha: 0.78 + heat * 0.14, color: '#262320', bristles: 4 }
+    { width: 3.4 + heat * 1.6, seed: 740 + hb, alpha: 0.78 + heat * 0.15, color: '#262320', bristles: 4 }
   );
 
   // 3. Breathing Matte Terracotta Pebble Ember (stays physically warm across all themes!)
-  const breathe = state.reducedMotion ? 0 : Math.sin(t * 2.1) * 0.055;
-  const emberScale = 1 + breathe + heat * 0.42 + tremor;
+  const breathe = state.reducedMotion ? 0 : Math.sin(t * 2.1) * 0.05;
+  const emberScale = 1 + breathe + heat * 0.48 + tremor;
 
-  // Soft warm ambient glow behind ember (always gentle in Night Mode, subtle warm aura at deep inhale in Day Mode)
-  if (isDark || heat > 0.2) {
+  // Soft warm ambient glow behind ember (always gentle in Night Mode, subtle warm aura as inhale deepens in Day Mode)
+  if (isDark || heat > 0.14) {
     ctx.save();
-    const glowRadius = halfW * (isDark ? 3.1 + heat * 1.9 : 2.1 + heat * 1.45);
-    const glowAlpha = isDark ? 0.25 + heat * 0.24 : (heat - 0.2) * 0.22;
+    const glowRadius = halfW * (isDark ? 3.1 + heat * 2.1 : 2.0 + heat * 1.65);
+    const glowAlpha = isDark ? 0.25 + heat * 0.26 : (heat - 0.14) * 0.24;
     const glow = ctx.createRadialGradient(emberX, emberY, halfW * 0.35, emberX, emberY, glowRadius);
     glow.addColorStop(0, `rgba(217, 119, 87, ${glowAlpha})`);
     glow.addColorStop(1, 'rgba(217, 119, 87, 0)');
@@ -475,11 +475,11 @@ function drawBurningStage(
   }
 
   const outerEmberFill =
-    heat > 0.62
+    heat > 0.60
       ? isDark
         ? '#F08E5C'
         : '#B84B2A'
-      : heat > 0.24
+      : heat > 0.20
         ? isDark
           ? '#E68052'
           : '#C65D3B'
@@ -497,9 +497,9 @@ function drawBurningStage(
     0.05 + heat * 0.03
   );
 
-  // Layered hot coal core scales progressively as the user holds longer
+  // Layered hot coal core scales progressively across light / medium / deep holds
   if (heat > 0.06 || isDark) {
-    const coreFactor = isDark ? 0.44 + heat * 0.24 : 0.26 + heat * 0.38;
+    const coreFactor = isDark ? 0.44 + heat * 0.26 : 0.24 + heat * 0.42;
     drawOrganicPebble(
       ctx,
       emberX + 1,
@@ -507,19 +507,19 @@ function drawBurningStage(
       halfW * coreFactor * emberScale,
       halfW * (coreFactor * 0.84) * emberScale,
       -0.25,
-      isDark ? '#F6BC88' : heat > 0.52 ? '#EA935C' : '#A94122',
+      isDark ? '#F6BC88' : heat > 0.46 ? '#EA935C' : '#A94122',
       615 + (hb % 3),
       0.06
     );
   }
-  if (heat > 0.56) {
-    const brightFactor = (heat - 0.56) / 0.44;
+  if (heat > 0.52) {
+    const brightFactor = (heat - 0.52) / 0.48;
     drawOrganicPebble(
       ctx,
       emberX + 0.5,
       emberY - 0.5,
-      halfW * (0.22 + brightFactor * 0.16) * emberScale,
-      halfW * (0.18 + brightFactor * 0.13) * emberScale,
+      halfW * (0.20 + brightFactor * 0.20) * emberScale,
+      halfW * (0.16 + brightFactor * 0.16) * emberScale,
       0.32,
       isDark ? '#FCE0B8' : '#F4B97E',
       619 + (hb % 3),
@@ -527,11 +527,11 @@ function drawBurningStage(
     );
   }
 
-  // 4. Layered Dry-Brush Heat Arcs — smoothly fan outward proportionally as the thumb holds longer
-  const idleArcPulse = state.reducedMotion ? 0 : Math.sin(t * 2.5) * 0.055;
-  const innerSpread = halfW * (1.46 + heat * 0.86 + idleArcPulse + tremor * 1.4);
-  const outerSpread = halfW * (1.84 + heat * 1.24 + idleArcPulse * 1.15 + tremor * 2.1);
-  const arcH = halfW * (0.98 + heat * 0.34);
+  // 4. Layered Dry-Brush Heat Arcs — clearly distinct 3-tier fanning proportional to hold duration
+  const idleArcPulse = state.reducedMotion ? 0 : Math.sin(t * 2.5) * 0.05;
+  const innerSpread = halfW * (1.42 + heat * 0.96 + idleArcPulse + tremor * 1.4);
+  const outerSpread = halfW * (1.78 + heat * 1.40 + idleArcPulse * 1.15 + tremor * 2.2);
+  const arcH = halfW * (0.96 + heat * 0.38);
 
   // Inner pair
   drawDryBrushStroke(

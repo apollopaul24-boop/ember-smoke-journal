@@ -112,6 +112,7 @@ export function StageView({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [breathUiLabelMode, setBreathUiLabelMode] = useState<BreathMode>('idle');
+  const [hasInhaledInSession, setHasInhaledInSession] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -381,6 +382,7 @@ export function StageView({
     breathRef.current = freshBreath;
     breathUiModeRef.current = 'idle';
     setBreathUiLabelMode('idle');
+    setHasInhaledInSession(false);
 
     const eng = engineRef.current;
     eng.phase = 'burning';
@@ -401,6 +403,7 @@ export function StageView({
     if (engineRef.current.phase !== 'burning') return;
     if (inhaleSourceRef.current === source && breathRef.current.isHolding) return;
     inhaleSourceRef.current = source;
+    setHasInhaledInSession(true);
     beginBreathInhale(breathRef.current);
     soundEngine.startInhale();
     if (breathUiModeRef.current !== 'inhaling') {
@@ -936,25 +939,34 @@ export function StageView({
         role="region"
         aria-label={
           phase === 'burning'
-            ? '燃烧画布：按住深吸，左右轻滑拂动青烟'
+            ? '燃烧画布：按住吸，左右轻滑拂烟'
             : phase === 'resting'
               ? '余烬归档画布'
               : '待燃画布：长按点燃'
         }
         style={{ backgroundColor: stageBgStyle }}
-        className={`relative w-full overflow-hidden rounded-[24px] select-none touch-none transition-[height,background-color] duration-300 ${stageHeightClass} ${
+        className={`touch-hold-surface relative w-full overflow-hidden rounded-[24px] transition-[height,background-color] duration-300 ${stageHeightClass} ${
           phase === 'resting' ? '' : 'cursor-pointer'
         }`}
       >
         <canvas ref={canvasRef} className="block h-full w-full" />
 
-        {phase === 'burning' && (
-          <div className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center">
-            <span className="rounded-full bg-[var(--paper-canvas)]/80 px-3 py-1 text-[11px] text-[var(--ink-secondary)]">
-              按住深吸 · 左右轻滑拂烟
-            </span>
-          </div>
-        )}
+        <AnimatePresence>
+          {phase === 'burning' && !hasInhaledInSession && (
+            <motion.div
+              key="burn-hint-pill"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              transition={{ duration: 0.35, ease: 'easeOut' }}
+              className="pointer-events-none absolute bottom-3 left-0 right-0 flex justify-center"
+            >
+              <span className="rounded-full bg-[var(--paper-canvas)]/80 px-3 py-1 text-[11px] text-[var(--ink-secondary)]">
+                按住吸 · 滑拂烟
+              </span>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {chargeRatio > 0.01 && (phase === 'idle' || phase === 'charging') && (
           <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-1.5 bg-[#141413]/15">
@@ -1001,7 +1013,7 @@ export function StageView({
                   startBurn();
                 }
               }}
-              className="relative flex h-12 flex-1 items-center justify-center overflow-hidden rounded-full bg-[var(--cta-bg)] px-6 text-[14.5px] font-medium tracking-[0.02em] text-[var(--cta-ink)] active:scale-[0.985] transition-transform"
+              className="touch-hold-surface relative flex h-12 flex-1 items-center justify-center overflow-hidden rounded-full bg-[var(--cta-bg)] px-6 text-[14.5px] font-medium tracking-[0.02em] text-[var(--cta-ink)] active:scale-[0.985] transition-transform"
             >
               <span
                 className="pointer-events-none absolute inset-y-0 left-0 bg-[var(--clay-primary)]"
@@ -1019,7 +1031,7 @@ export function StageView({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.2 }}
-            className="mt-4 flex items-center gap-2.5 rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] p-1.5"
+            className="touch-hold-surface mt-4 flex items-center gap-2 rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] p-1.5"
           >
             <button
               type="button"
@@ -1042,9 +1054,9 @@ export function StageView({
                 }
               }}
               onBlur={() => endInhale('keyboard')}
-              aria-label="按住深吸，松手呼出"
+              aria-label="按住吸，松手呼"
               aria-pressed={breathUiLabelMode === 'inhaling'}
-              className={`relative flex-1 overflow-hidden whitespace-nowrap rounded-full py-2.5 text-[13.5px] font-medium select-none touch-none transition-colors ${
+              className={`touch-hold-surface relative flex-1 overflow-hidden whitespace-nowrap rounded-full py-2.5 text-[15px] font-medium tracking-[0.06em] transition-colors ${
                 breathUiLabelMode === 'inhaling'
                   ? 'text-[var(--clay-deep)]'
                   : breathUiLabelMode === 'exhaling'
@@ -1065,27 +1077,25 @@ export function StageView({
                 style={{ transform: 'scaleX(0)', opacity: 0 }}
               />
               <span className="relative z-10">
-                {breathUiLabelMode === 'inhaling'
-                  ? '深吸中…'
-                  : breathUiLabelMode === 'exhaling'
-                    ? '缓缓呼出'
-                    : '按住深吸'}
+                {breathUiLabelMode === 'exhaling' ? '呼' : '吸'}
               </span>
             </button>
             <span className="h-4 w-px bg-[var(--paper-hairline)]" aria-hidden="true" />
             <button
               type="button"
               onClick={triggerAshFlick}
-              className="whitespace-nowrap flex-1 rounded-full py-2.5 text-[13.5px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--paper-recessed)] active:scale-[0.98] transition"
+              aria-label="抖灰"
+              className="touch-hold-surface whitespace-nowrap flex-1 rounded-full py-2.5 text-[15px] font-medium tracking-[0.06em] text-[var(--ink-secondary)] hover:bg-[var(--paper-recessed)] active:scale-[0.97] transition"
             >
-              轻触抖灰
+              抖
             </button>
             <button
               type="button"
               onClick={() => finishBurn()}
-              className="whitespace-nowrap rounded-full bg-[var(--clay-primary)] px-5 py-2.5 text-[13.5px] font-medium text-[#FAF9F5] hover:bg-[var(--clay-hover)] active:scale-[0.98] transition"
+              aria-label="摁灭"
+              className="whitespace-nowrap rounded-full bg-[var(--clay-primary)] px-7 py-2.5 text-[15px] font-medium tracking-[0.06em] text-[#FAF9F5] hover:bg-[var(--clay-hover)] active:scale-[0.97] transition"
             >
-              摁灭
+              灭
             </button>
           </motion.div>
         ) : (

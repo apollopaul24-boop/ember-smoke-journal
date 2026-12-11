@@ -1,7 +1,8 @@
 export const INHALE_FULL_SEC = 3.5;
-export const QUICK_TAP_THRESHOLD_SEC = 0.22;
-export const QUICK_TAP_SWELL_SEC = 0.24;
-export const QUICK_TAP_PEAK_DEPTH = 0.36;
+export const INHALE_CURVE_EXPONENT = 0.7;
+export const QUICK_TAP_THRESHOLD_SEC = 0.2;
+export const QUICK_TAP_SWELL_SEC = 0.22;
+export const QUICK_TAP_PEAK_DEPTH = 0.28;
 export const EXHALE_MIN_DURATION_SEC = 1.8;
 export const EXHALE_MAX_DURATION_SEC = 2.8;
 export const LIVE_BOOST_PER_SEC = 0.012; // ~1.2% per second held (~3.6% for a 3s deep drag)
@@ -63,33 +64,23 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * Smooth, organic inhale curve over 3.5s:
- * gentle immediate lift so touch feels responsive, unhurried build in the first 1.5s,
- * deepening smoothly toward full saturation at 3.5s.
+ * Responsive 3-tier inhale curve over 3.5s:
+ * - Immediate tactile catch within 0.2s (~13%) so thumb contact feels instant
+ * - Distinct progression across 0.5s (~26% light) / 1.5s (~55% medium) / 3.5s (100% deep)
  */
 export function computeInhaleCurve(curveSec: number): number {
   const u = clamp(curveSec / INHALE_FULL_SEC, 0, 1);
-  const smoothstep = u * u * (3 - 2 * u);
-  return clamp(0.48 * u + 0.52 * smoothstep, 0, 1);
+  return clamp(Math.pow(u, INHALE_CURVE_EXPONENT), 0, 1);
 }
 
 /**
- * Approximate inverse of computeInhaleCurve so re-pressing mid-exhale
+ * Exact inverse of computeInhaleCurve so re-pressing mid-exhale
  * resumes smoothly from remaining ember warmth without snapping backward.
  */
 export function inverseInhaleCurve(targetDepth: number): number {
   const target = clamp(targetDepth, 0, 1);
-  let lo = 0;
-  let hi = INHALE_FULL_SEC;
-  for (let i = 0; i < 14; i++) {
-    const mid = (lo + hi) * 0.5;
-    if (computeInhaleCurve(mid) < target) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return (lo + hi) * 0.5;
+  if (target <= 0) return 0;
+  return INHALE_FULL_SEC * Math.pow(target, 1 / INHALE_CURVE_EXPONENT);
 }
 
 export function createBreathState(): BreathState {
@@ -145,9 +136,9 @@ export function seedIgnitionBreath(state: BreathState): void {
 }
 
 function spawnExhalePlumes(state: BreathState, peakDepth: number): void {
-  const strength = clamp(0.34 + peakDepth * 0.66, 0.34, 1);
-  const maxAge = 2.5 + peakDepth * 1.7; // 2.5s..4.2s graceful linger
-  const widthBoost = 0.42 + peakDepth * 1.15;
+  const strength = clamp(0.24 + peakDepth * 0.76, 0.24, 1);
+  const maxAge = 2.35 + peakDepth * 2.05; // 2.35s (light) .. 4.4s (deep) graceful linger
+  const widthBoost = 0.26 + Math.pow(peakDepth, 1.15) * 1.48; // clear visual separation across tiers
 
   state.plumes.push({
     age: 0,
@@ -158,14 +149,15 @@ function spawnExhalePlumes(state: BreathState, peakDepth: number): void {
     phaseOffset: (state.plumes.length % 3) * 1.15,
   });
 
-  // For deep drags, add a soft trailing secondary wisp slightly behind the main cloud
-  if (peakDepth >= 0.58) {
+  // Medium-to-deep drags add a soft trailing secondary cloud behind the main plume
+  if (peakDepth >= 0.48) {
+    const trailScale = clamp((peakDepth - 0.42) / 0.58, 0.35, 1);
     state.plumes.push({
-      age: -0.24,
+      age: -0.22,
       maxAge: maxAge * 0.92,
-      strength: strength * 0.56,
-      initialStrength: strength * 0.56,
-      widthBoost: widthBoost * 0.78,
+      strength: strength * (0.42 + trailScale * 0.22),
+      initialStrength: strength * (0.42 + trailScale * 0.22),
+      widthBoost: widthBoost * (0.62 + trailScale * 0.24),
       phaseOffset: 2.35,
     });
   }
@@ -285,13 +277,13 @@ export function stepBreathState(
     const depth = computeInhaleCurve(state.curveSec);
     state.inhaleDepth = depth;
 
-    // Smoothly raise ember heat toward inhale depth (never snaps downward)
-    const heatFollow = 1 - Math.exp(-safeDt * 9);
+    // Crisp, immediate ember heat response to thumb contact
+    const heatFollow = 1 - Math.exp(-safeDt * 14);
     state.emberHeat += (depth - state.emberHeat) * heatFollow;
 
     // Tighten smoke ribbon smoothly while actively drawing air in
-    const tightenTarget = clamp(0.18 + depth * 0.82, 0, 1);
-    state.smokeTighten += (tightenTarget - state.smokeTighten) * (1 - Math.exp(-safeDt * 7.5));
+    const tightenTarget = clamp(0.14 + depth * 0.86, 0, 1);
+    state.smokeTighten += (tightenTarget - state.smokeTighten) * (1 - Math.exp(-safeDt * 10));
 
     // Gently damp any leftover exhale bloom from a previous breath
     state.exhaleBloom *= Math.exp(-safeDt * 5.2);
