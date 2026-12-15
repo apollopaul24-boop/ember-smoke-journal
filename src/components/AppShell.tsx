@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Moon, SlidersHorizontal, Sun, Volume2, VolumeX } from 'lucide-react';
+import { Moon, SlidersHorizontal, Sparkles, Sun, Volume2, VolumeX } from 'lucide-react';
 import type {
   EmberSettings,
   NavTab,
@@ -22,6 +22,8 @@ interface AppShellProps {
   onUpdateSettings: (patch: Partial<EmberSettings>) => void;
   onToggleSound: () => void;
   onOpenPreferences: () => void;
+  onOpenGlow: () => void;
+  glowLiveCount: number;
   todayEntries: SmokeEntry[];
   dailyQuota: number;
   children: ReactNode;
@@ -42,6 +44,8 @@ export function AppShell({
   onUpdateSettings,
   onToggleSound,
   onOpenPreferences,
+  onOpenGlow,
+  glowLiveCount,
   todayEntries,
   dailyQuota,
   children,
@@ -293,7 +297,28 @@ export function AppShell({
             )}
           </div>
 
-          <div className="border-t border-[var(--paper-hairline)] pt-3">
+          <div className="space-y-1 border-t border-[var(--paper-hairline)] pt-3">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playSliderTick();
+                onOpenGlow();
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-[13.5px] text-[var(--ink-secondary)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
+              aria-label="打开夜窗电台"
+            >
+              <span className="flex items-center gap-2.5 whitespace-nowrap">
+                <Sparkles className="h-4 w-4 text-[var(--clay-primary)]" />
+                <span>
+                  夜窗 · <span className="font-editorial italic text-[14.5px]">Glow</span>
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[11px] tabular-nums text-[var(--ink-muted)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--clay-primary)]" />
+                {glowLiveCount}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenPreferences}
@@ -322,7 +347,23 @@ export function AppShell({
               <EmberBrandLockup size="mobile" theme={resolvedTheme} sealColor={sealColor} />
             </button>
 
-            <div ref={mobilePopRef} className="relative flex items-center gap-1">
+            <div ref={mobilePopRef} className="relative flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  soundEngine.playSliderTick();
+                  onOpenGlow();
+                }}
+                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--clay-border)] bg-[var(--clay-tint)] px-2.5 text-[11.5px] font-medium text-[var(--clay-deep)] transition-all hover:opacity-90 active:scale-[0.97]"
+                title="打开夜窗 · Glow 同城电台"
+                aria-label="打开夜窗电台"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>夜窗</span>
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--clay-primary)]" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => setPopoverOpen((o) => !o)}

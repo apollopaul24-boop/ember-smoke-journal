@@ -1,9 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppShell } from './components/AppShell';
+import { NightWindowModal } from './components/NightWindowModal';
 import { PackView } from './components/PackView';
 import { PreferencesDrawer } from './components/PreferencesDrawer';
 import { RhythmView } from './components/RhythmView';
 import { StageView } from './components/StageView';
+import {
+  countLiveGlowBeacons,
+  createCompanionWhisper,
+  createDemoNycBeacons,
+  dismissGlowBeacon,
+  loadGlowBeacons,
+  loadGlowPrefs,
+  publishOwnGlowBeacon,
+  receiveSimulatedEchoOnOwnBeacon,
+  saveGlowBeacons,
+  saveGlowPrefs,
+  sendRippleToBeacon,
+  type CompanionWhisper,
+  type GlowBeacon,
+  type GlowPrefs,
+} from './engine/glowService';
 import { soundEngine } from './engine/soundEngine';
 import { useEmberStore } from './store/emberStore';
 import type { NavTab, ResolvedTheme } from './types/ember';
@@ -14,6 +31,10 @@ export function App() {
   const store = useEmberStore();
   const [activeTab, setActiveTab] = useState<NavTab>('stage');
   const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [glowOpen, setGlowOpen] = useState(false);
+  const [glowBeacons, setGlowBeacons] = useState<GlowBeacon[]>(() => loadGlowBeacons());
+  const [glowPrefs, setGlowPrefs] = useState<GlowPrefs>(() => loadGlowPrefs());
+  const [companionWhisper, setCompanionWhisper] = useState<CompanionWhisper | null>(null);
   const [systemDark, setSystemDark] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -66,6 +87,79 @@ export function App() {
     setActiveTab(nextTab);
   };
 
+  const glowLiveCount = useMemo(() => countLiveGlowBeacons(glowBeacons), [glowBeacons]);
+
+  const handleToggleGlowHideDistrict = useCallback(() => {
+    setGlowPrefs((prev) => {
+      const next = { ...prev, hideDistrict: !prev.hideDistrict };
+      saveGlowPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const handlePublishGlowNote = useCallback(
+    (opts: { text: string; status: 'ignited' | 'pausing'; tag?: string }) => {
+      const res = publishOwnGlowBeacon(glowBeacons, {
+        text: opts.text,
+        status: opts.status,
+        tag: opts.tag,
+        hideDistrict: glowPrefs.hideDistrict,
+      });
+      if (res.created) {
+        saveGlowBeacons(res.next);
+        setGlowBeacons(res.next);
+      }
+      return res.created;
+    },
+    [glowBeacons, glowPrefs.hideDistrict]
+  );
+
+  const handleSendGlowRipple = useCallback(
+    (id: string) => {
+      const res = sendRippleToBeacon(glowBeacons, id);
+      if (res.didRipple) {
+        saveGlowBeacons(res.next);
+        setGlowBeacons(res.next);
+      }
+      return res.didRipple;
+    },
+    [glowBeacons]
+  );
+
+  const handleDismissGlowBeacon = useCallback((id: string) => {
+    setGlowBeacons((prev) => {
+      const next = dismissGlowBeacon(prev, id);
+      saveGlowBeacons(next);
+      return next;
+    });
+  }, []);
+
+  const handleReceiveSimulatedEcho = useCallback(() => {
+    setGlowBeacons((prev) => {
+      const next = receiveSimulatedEchoOnOwnBeacon(prev);
+      saveGlowBeacons(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetGlowDemo = useCallback(() => {
+    const fresh = createDemoNycBeacons();
+    saveGlowBeacons(fresh);
+    setGlowBeacons(fresh);
+  }, []);
+
+  const handleTriggerDemoWatchRipple = useCallback((fromDistrict = 'DUMBO 河岸') => {
+    setGlowOpen(false);
+    setActiveTab('stage');
+    window.setTimeout(() => {
+      setCompanionWhisper(createCompanionWhisper(fromDistrict));
+    }, 320);
+  }, []);
+
+  const handleDemoWhisperInPlace = useCallback((fromDistrict = 'DUMBO 河岸') => {
+    setCompanionWhisper(createCompanionWhisper(fromDistrict));
+  }, []);
+
   return (
     <AppShell
       activeTab={activeTab}
@@ -76,6 +170,8 @@ export function App() {
       onUpdateSettings={store.updateSettings}
       onToggleSound={handleToggleSound}
       onOpenPreferences={() => setPreferencesOpen(true)}
+      onOpenGlow={() => setGlowOpen(true)}
+      glowLiveCount={glowLiveCount}
       todayEntries={todayEntries}
       dailyQuota={store.settings.dailyQuota}
     >
@@ -95,6 +191,10 @@ export function App() {
           onAddCustomTag={store.addCustomTag}
           onChangeMode={(mode) => store.updateSettings({ defaultMode: mode })}
           onOpenRhythm={() => handleChangeTab('rhythm')}
+          companionWhisper={companionWhisper}
+          onPublishToGlow={({ text, tag }) => handlePublishGlowNote({ text, status: 'ignited', tag })}
+          onOpenGlow={() => setGlowOpen(true)}
+          onDemoCompanionWhisper={handleDemoWhisperInPlace}
         />
       )}
 
@@ -124,6 +224,23 @@ export function App() {
           onOpenPreferences={() => setPreferencesOpen(true)}
         />
       )}
+
+      <NightWindowModal
+        open={glowOpen}
+        beacons={glowBeacons}
+        prefs={glowPrefs}
+        theme={resolvedTheme}
+        palette={activePalette}
+        reducedMotion={store.settings.reducedBoil}
+        onClose={() => setGlowOpen(false)}
+        onToggleHideDistrict={handleToggleGlowHideDistrict}
+        onPublishNote={handlePublishGlowNote}
+        onSendRipple={handleSendGlowRipple}
+        onDismissBeacon={handleDismissGlowBeacon}
+        onReceiveSimulatedEcho={handleReceiveSimulatedEcho}
+        onResetDemo={handleResetGlowDemo}
+        onTriggerDemoWatchRipple={handleTriggerDemoWatchRipple}
+      />
 
       <PreferencesDrawer
         open={preferencesOpen}

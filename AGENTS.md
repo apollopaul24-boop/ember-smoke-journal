@@ -23,6 +23,7 @@
 - `src/components/RhythmView.tsx` & `src/utils/analytics.ts`：`踪迹 · Trace` 今日时间轴、间隔趋势、7/30 日编辑风柱图、情境分布与摄入统计。
 - `src/components/PackView.tsx` & `src/components/EditorialSlider.tsx`：`口粮 · Blend` 口粮配置、全主题联动纸感滑杆与逐秒陪抽调节。
 - `src/components/PreferencesDrawer.tsx` & `src/utils/themeEngine.ts`：`偏好设置 · Preferences` 抽屉、方案一矿物大地系主题与自由哑光色派生引擎。
+- `src/components/NightWindowModal.tsx`、`src/engine/riverfrontCanvas.ts` & `src/engine/glowService.ts`：**A4「夜窗 · Glow」**立体折纸河岸同城微缩城电台（目前内置 NYC 同城互动演示引擎并预留 Cloudflare Workers 接口）。
 - `src/components/ClaudeArt.tsx`：L4 Logo、光学对齐锁字组与主题同步手绘插画。
 - `src/engine/soundEngine.ts`：零素材 Web Audio 程序化微拟音（纸折、擦火、燃丝、滑杆轻哒）。
 - `src/store/emberStore.ts` & `src/types/ember.ts`：本地隐私状态、旧版数据迁移、JSON 导入导出与后台陪抽会话持久化。
@@ -43,7 +44,7 @@
   npm test && npm run build
   ```
 - **视觉实测**：任何 UI / 动效变更必须用 Chrome DevTools MCP 或浏览器在移动端（`390×844`）与桌面端（`1440×900`）截图目检，确认零 Console 报错、零水平溢出、日夜间及多主题均无违和。
-- **PWA 缓存版本**：有用户可见前端更新时，务必递增 `public/sw.js` 中的 `CACHE_NAME`（当前为 `ember-pwa-v11`）。
+- **PWA 缓存版本**：有用户可见前端更新时，务必递增 `public/sw.js` 中的 `CACHE_NAME`（当前为 `ember-pwa-v12`）。
 - **外置 SSD (`exFAT`) 避坑**：本项目位于 `/Volumes/Extreme_SSD/香烟记录 App`，macOS 会间歇性生成 `._*` AppleDouble 隐藏文件干扰 Vitest 或 Git 索引。提交推送前务必执行：
   ```bash
   find . -name '._*' -delete && git status --short

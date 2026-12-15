@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Plus, RotateCcw } from 'lucide-react';
+import { Plus, RotateCcw, Sparkles } from 'lucide-react';
 import type {
   ActiveBurnSession,
   BurnMode,
@@ -52,6 +52,7 @@ import {
   type StopwatchState,
 } from '../engine/stopwatch';
 import { soundEngine } from '../engine/soundEngine';
+import { IS_GLOW_DEMO_MODE, type CompanionWhisper } from '../engine/glowService';
 import { PauseTimerSheet, type TimerSheetTab } from './PauseTimerSheet';
 import { CELEBRATION_DURATION_MS, PocketWatchClock } from './PocketWatchClock';
 
@@ -109,6 +110,10 @@ interface StageViewProps {
   onAddCustomTag: (tag: string) => void;
   onChangeMode: (mode: BurnMode) => void;
   onOpenRhythm: () => void;
+  companionWhisper?: CompanionWhisper | null;
+  onPublishToGlow?: (opts: { text: string; tag?: string }) => void;
+  onOpenGlow?: () => void;
+  onDemoCompanionWhisper?: (fromDistrict?: string) => void;
 }
 
 export function StageView({
@@ -124,6 +129,10 @@ export function StageView({
   onAddCustomTag,
   onChangeMode,
   onOpenRhythm,
+  companionWhisper = null,
+  onPublishToGlow,
+  onOpenGlow,
+  onDemoCompanionWhisper,
 }: StageViewProps) {
   const [phase, setPhase] = useState<StagePhase>('idle');
   const [burnMode, setBurnMode] = useState<BurnMode>(settings.defaultMode);
@@ -134,6 +143,10 @@ export function StageView({
   const [addingTag, setAddingTag] = useState(false);
   const [customTagInput, setCustomTagInput] = useState('');
   const [restNoteInput, setRestNoteInput] = useState('');
+  const [tossToGlow, setTossToGlow] = useState(false);
+  const [visibleWhisper, setVisibleWhisper] = useState<CompanionWhisper | null>(null);
+  const lastWhisperIdRef = useRef<string | null>(null);
+  const demoWhisperTimeoutRef = useRef<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [breathUiLabelMode, setBreathUiLabelMode] = useState<BreathMode>('idle');
@@ -889,18 +902,28 @@ export function StageView({
     onUndoEntry(currentRestEntry.id);
     setLastLoggedEntry(null);
     setRestNoteInput('');
+    setTossToGlow(false);
     setPhase('idle');
   };
 
   const handleReturnIdle = () => {
-    if (currentRestEntry && restNoteInput.trim() !== (currentRestEntry.note ?? '')) {
+    const trimmed = restNoteInput.trim();
+    if (currentRestEntry && trimmed !== (currentRestEntry.note ?? '')) {
       onUpdateNote(currentRestEntry.id, restNoteInput);
+    }
+    const shouldOpenGlow = tossToGlow && trimmed.length > 0 && Boolean(onPublishToGlow);
+    if (shouldOpenGlow && onPublishToGlow) {
+      onPublishToGlow({ text: trimmed, tag: currentRestEntry?.tag });
     }
     setAddingTag(false);
     setCustomTagInput('');
     setRestNoteInput('');
+    setTossToGlow(false);
     setLastLoggedEntry(null);
     setPhase('idle');
+    if (shouldOpenGlow && onOpenGlow) {
+      window.setTimeout(() => onOpenGlow(), 220);
+    }
   };
 
   const handleSaveCustomTag = () => {
@@ -912,16 +935,50 @@ export function StageView({
     setAddingTag(false);
   };
 
-  const handleStartPauseTimer = useCallback((durationMin: number) => {
-    const now = Date.now();
-    const timer = createPauseTimer(durationMin, now);
-    savePersistedPauseTimer(timer);
-    celebratedTimerEndRef.current = null;
-    setCompletedPauseMin(null);
-    setCelebrationStartedAtMs(null);
-    setActivePauseTimer(timer);
-    setNowMs(now);
+  // Trigger C1 Pocket Watch dry-brush star ripple + soft 5.5s whisper banner when a cross-river companion taps "陪你"
+  useEffect(() => {
+    if (!companionWhisper || companionWhisper.id === lastWhisperIdRef.current) return;
+    lastWhisperIdRef.current = companionWhisper.id;
+    setVisibleWhisper(companionWhisper);
+    setCelebrationStartedAtMs(Date.now());
+    soundEngine.playTimerChime();
+    const clearTimer = window.setTimeout(() => {
+      setVisibleWhisper((prev) => (prev?.id === companionWhisper.id ? null : prev));
+    }, 6500);
+    return () => window.clearTimeout(clearTimer);
+  }, [companionWhisper]);
+
+  useEffect(() => {
+    return () => {
+      if (demoWhisperTimeoutRef.current !== null) {
+        window.clearTimeout(demoWhisperTimeoutRef.current);
+      }
+    };
   }, []);
+
+  const handleStartPauseTimer = useCallback(
+    (durationMin: number) => {
+      const now = Date.now();
+      const timer = createPauseTimer(durationMin, now);
+      savePersistedPauseTimer(timer);
+      celebratedTimerEndRef.current = null;
+      setCompletedPauseMin(null);
+      setCelebrationStartedAtMs(null);
+      setActivePauseTimer(timer);
+      setNowMs(now);
+
+      // Demo mode: gently deliver one cross-river companion ripple ~4.5s after starting a pause timer
+      if (IS_GLOW_DEMO_MODE && onDemoCompanionWhisper) {
+        if (demoWhisperTimeoutRef.current !== null) {
+          window.clearTimeout(demoWhisperTimeoutRef.current);
+        }
+        demoWhisperTimeoutRef.current = window.setTimeout(() => {
+          onDemoCompanionWhisper('DUMBO 河岸');
+        }, 4500);
+      }
+    },
+    [onDemoCompanionWhisper]
+  );
 
   const handleExtendPauseTimer = useCallback((extraMin: number) => {
     const now = Date.now();
@@ -1154,6 +1211,28 @@ export function StageView({
                 </button>
               </div>
             </div>
+
+            {/* Cross-river companion whisper banner (auto-fades after 6.5s, zero modal interruption) */}
+            <AnimatePresence>
+              {visibleWhisper && (
+                <motion.button
+                  type="button"
+                  key={visibleWhisper.id}
+                  onClick={() => {
+                    setVisibleWhisper(null);
+                    onOpenGlow?.();
+                  }}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.35 }}
+                  className="mt-2.5 flex w-full items-center gap-2 rounded-[14px] bg-[var(--earth-sage)] px-3.5 py-2 text-left text-[12px] text-[var(--earth-sage-ink)] hover:opacity-95 transition-opacity"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span className="font-editorial italic">{visibleWhisper.message}</span>
+                </motion.button>
+              )}
+            </AnimatePresence>
           </motion.div>
         ) : phase === 'burning' ? (
           <motion.div
@@ -1486,44 +1565,73 @@ export function StageView({
               )}
             </div>
 
-            {/* R4 Inline Joined Reflection Note: [放空 · 阳台风很大] */}
+            {/* R4 Inline Joined Reflection Note: [放空 · 阳台风很大] + Optional Night Window direct toss */}
             {currentRestEntry && (
-              <div className="mt-3 flex items-center gap-2 rounded-full bg-[var(--paper-recessed)] px-3.5 py-2 text-[12.5px]">
-                {currentRestEntry.tag ? (
-                  <>
-                    <span className="shrink-0 font-medium text-[var(--clay-deep)]">
-                      {currentRestEntry.tag}
-                    </span>
-                    <span className="shrink-0 text-[var(--ink-faint)]" aria-hidden="true">
-                      ·
-                    </span>
-                  </>
-                ) : null}
-                <input
-                  id="ember-rest-note-input"
-                  name="restNote"
-                  type="text"
-                  value={restNoteInput}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setRestNoteInput(next);
-                    onUpdateNote(currentRestEntry.id, next);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleReturnIdle();
+              <div className="mt-3 space-y-2">
+                <div className="flex items-center gap-2 rounded-full bg-[var(--paper-recessed)] px-3.5 py-2 text-[12.5px]">
+                  {currentRestEntry.tag ? (
+                    <>
+                      <span className="shrink-0 font-medium text-[var(--clay-deep)]">
+                        {currentRestEntry.tag}
+                      </span>
+                      <span className="shrink-0 text-[var(--ink-faint)]" aria-hidden="true">
+                        ·
+                      </span>
+                    </>
+                  ) : null}
+                  <input
+                    id="ember-rest-note-input"
+                    name="restNote"
+                    type="text"
+                    value={restNoteInput}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setRestNoteInput(next);
+                      onUpdateNote(currentRestEntry.id, next);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleReturnIdle();
+                      }
+                    }}
+                    maxLength={24}
+                    placeholder={
+                      currentRestEntry.tag
+                        ? '顺手记一句此刻心境（如：阳台风很大）'
+                        : '此刻一言 · 记一句当下心境（可留空）'
                     }
-                  }}
-                  maxLength={24}
-                  placeholder={
-                    currentRestEntry.tag
-                      ? '顺手记一句此刻心境（如：阳台风很大）'
-                      : '此刻一言 · 记一句当下心境（可留空）'
-                  }
-                  aria-label="此刻一言"
-                  className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
-                />
+                    aria-label="此刻一言"
+                    className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                  />
+                </div>
+
+                {onPublishToGlow && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playSliderTick();
+                      setTossToGlow((v) => !v);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-[14px] border px-3.5 py-2 text-left text-[11.5px] transition-colors ${
+                      tossToGlow
+                        ? 'border-[var(--clay-border)] bg-[var(--clay-tint)] text-[var(--clay-deep)]'
+                        : 'border-[var(--paper-hairline)] bg-[var(--paper-canvas)] text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span>匿名点亮一扇同城夜窗（仅寄出这句文字）</span>
+                    </span>
+                    <span
+                      className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                        tossToGlow ? 'bg-[var(--clay-primary)] justify-end' : 'bg-[var(--paper-strong)] justify-start'
+                      }`}
+                    >
+                      <span className="h-3 w-3 rounded-full bg-[var(--paper-surface)]" />
+                    </span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -1533,7 +1641,7 @@ export function StageView({
                 onClick={handleReturnIdle}
                 className="whitespace-nowrap rounded-full bg-[var(--cta-bg)] px-5 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] transition-colors"
               >
-                完成
+                {tossToGlow && restNoteInput.trim() ? '完成并点亮夜窗' : '完成'}
               </button>
             </div>
           </motion.div>
