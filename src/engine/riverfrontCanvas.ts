@@ -153,6 +153,8 @@ function drawPillLabel(
 }
 
 const IMG_ASPECT = 864 / 1152; // 0.75 (exact 3:4)
+export const MIN_DIORAMA_ZOOM = 1.0;
+export const MAX_DIORAMA_ZOOM = 2.8;
 
 export function getDioramaViewport(
   cssW: number,
@@ -161,6 +163,7 @@ export function getDioramaViewport(
   panY: number,
   zoom = 1.04
 ) {
+  const safeZoom = Math.max(MIN_DIORAMA_ZOOM, Math.min(MAX_DIORAMA_ZOOM, zoom));
   const containerAspect = cssW / Math.max(1, cssH);
   let baseW: number;
   let baseH: number;
@@ -171,11 +174,13 @@ export function getDioramaViewport(
     baseH = cssH;
     baseW = cssH * IMG_ASPECT;
   }
-  const drawW = baseW * zoom;
-  const drawH = baseH * zoom;
+  const drawW = baseW * safeZoom;
+  const drawH = baseH * safeZoom;
 
   const defaultOffsetX = (cssW - drawW) * 0.5;
-  const defaultOffsetY = Math.min(0, (cssH - drawH) * 0.22);
+  // Wide fullscreen centers around Brooklyn Bridge (0.40); tall mobile leaves room for bottom dock (0.22)
+  const verticalAnchor = containerAspect > 1.05 ? 0.4 : 0.22;
+  const defaultOffsetY = Math.min(0, (cssH - drawH) * verticalAnchor);
 
   const minX = cssW - drawW;
   const maxX = 0;
@@ -188,7 +193,41 @@ export function getDioramaViewport(
   const clampedPanX = drawX - defaultOffsetX;
   const clampedPanY = drawY - defaultOffsetY;
 
-  return { drawX, drawY, drawW, drawH, clampedPanX, clampedPanY };
+  return { drawX, drawY, drawW, drawH, clampedPanX, clampedPanY, zoom: safeZoom };
+}
+
+/**
+ * Computes new pan offsets so zooming from `fromZoom` to `toZoom` stays anchored
+ * smoothly around focal point `(focalX, focalY)` in CSS pixels.
+ */
+export function computeZoomAnchoredPan(
+  focalX: number,
+  focalY: number,
+  cssW: number,
+  cssH: number,
+  panX: number,
+  panY: number,
+  fromZoom: number,
+  toZoom: number
+): { panX: number; panY: number; zoom: number } {
+  const clampedTo = Math.max(MIN_DIORAMA_ZOOM, Math.min(MAX_DIORAMA_ZOOM, toZoom));
+  const curVp = getDioramaViewport(cssW, cssH, panX, panY, fromZoom);
+  // Normalized map coordinate currently under the focal point
+  const u = (focalX - curVp.drawX) / Math.max(1, curVp.drawW);
+  const v = (focalY - curVp.drawY) / Math.max(1, curVp.drawH);
+
+  const zeroNextVp = getDioramaViewport(cssW, cssH, 0, 0, clampedTo);
+  const desiredDrawX = focalX - u * zeroNextVp.drawW;
+  const desiredDrawY = focalY - v * zeroNextVp.drawH;
+
+  const nextVp = getDioramaViewport(
+    cssW,
+    cssH,
+    desiredDrawX - zeroNextVp.drawX,
+    desiredDrawY - zeroNextVp.drawY,
+    clampedTo
+  );
+  return { panX: nextVp.clampedPanX, panY: nextVp.clampedPanY, zoom: nextVp.zoom };
 }
 
 export function anchorToCanvasPx(
@@ -368,16 +407,18 @@ export function renderRiverfrontScene(
     drawOrganicPebble(ctx, selfPt[0], selfPt[1], 6.8, 6.5, 0, selfInk, 21);
     drawOrganicPebble(ctx, selfPt[0], selfPt[1], 2.7, 2.5, 0, selfCore, 22);
   }
-  drawPillLabel(
-    ctx,
-    selfPt[0],
-    selfPt[1] + (selfAnchor.labelDy ?? 24),
-    hideOwnDistrict ? '你 · 远方' : selfAnchor.shortLabel,
-    isDark,
-    false,
-    'clay',
-    cssW
-  );
+  if (selfPt[0] >= -12 && selfPt[0] <= cssW + 12 && selfPt[1] >= 48 && selfPt[1] <= cssH - 24) {
+    drawPillLabel(
+      ctx,
+      selfPt[0],
+      selfPt[1] + (selfAnchor.labelDy ?? 24),
+      hideOwnDistrict ? '你 · 远方' : selfAnchor.shortLabel,
+      isDark,
+      false,
+      'clay',
+      cssW
+    );
+  }
 
   // 4. Same-city neighbor rooftops
   beacons.forEach((b, idx) => {
@@ -458,16 +499,18 @@ export function renderRiverfrontScene(
           ? `${anchor.shortLabel} · 静候`
           : anchor.shortLabel;
 
-    drawPillLabel(
-      ctx,
-      x + (anchor.labelDx ?? 0),
-      y + (anchor.labelDy ?? -28),
-      lblText,
-      isDark,
-      isSel || isConnected,
-      b.status === 'pausing' ? 'sage' : 'clay',
-      cssW
-    );
+    if (x >= -12 && x <= cssW + 12 && y >= 54 && y <= cssH - 24) {
+      drawPillLabel(
+        ctx,
+        x + (anchor.labelDx ?? 0),
+        y + (anchor.labelDy ?? -28),
+        lblText,
+        isDark,
+        isSel || isConnected,
+        b.status === 'pausing' ? 'sage' : 'clay',
+        cssW
+      );
+    }
   });
 
   // 5. Active emoji-carrying cross-bridge star flights & landing dry-brush bloom!

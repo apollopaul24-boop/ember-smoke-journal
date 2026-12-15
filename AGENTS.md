@@ -44,7 +44,7 @@
   npm test && npm run build
   ```
 - **视觉实测**：任何 UI / 动效变更必须用 Chrome DevTools MCP 或浏览器在移动端（`390×844`）与桌面端（`1440×900`）截图目检，确认零 Console 报错、零水平溢出、日夜间及多主题均无违和。
-- **PWA 缓存版本**：有用户可见前端更新时，务必递增 `public/sw.js` 中的 `CACHE_NAME`（当前为 `ember-pwa-v14`）。
+- **PWA 缓存版本**：有用户可见前端更新时，务必递增 `public/sw.js` 中的 `CACHE_NAME`（当前为 `ember-pwa-v15`）。
 - **外置 SSD (`exFAT`) 避坑**：本项目位于 `/Volumes/Extreme_SSD/香烟记录 App`，macOS 会间歇性生成 `._*` AppleDouble 隐藏文件干扰 Vitest 或 Git 索引。提交推送前务必执行：
   ```bash
   find . -name '._*' -delete && git status --short
