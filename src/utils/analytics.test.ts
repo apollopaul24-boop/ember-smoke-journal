@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDayBuckets,
+  buildHourlyRhythm,
+  buildPostcardReport,
   buildTimelineWithIntervals,
   computeAverageIntervalMin,
   computeIntervalDeltaMin,
@@ -9,6 +11,7 @@ import {
   computeTotals,
   evaluateActiveBurnSession,
   formatDurationCompact,
+  formatMinutesChineseProse,
   validateBackupPayload,
 } from './analytics';
 import { deriveCustomMattePalette, resolvePalette } from './themeEngine';
@@ -168,5 +171,62 @@ describe('Ember analytics & data integrity', () => {
 
     const sage = resolvePalette('sage', '#00FF66');
     expect(sage.colors.stage).toBe('#859A84');
+  });
+
+  it('builds 24-hour rhythm counts and extracts non-overlapping peak spans for T1 staff', () => {
+    const day = new Date(2026, 11, 14, 0, 0, 0).getTime();
+    const atHour = (h: number, idx: number) =>
+      makeEntry({ id: `h_${h}_${idx}`, timestamp: day + h * 3600000 + idx * 60000 });
+
+    const entries = [
+      atHour(9, 0),
+      atHour(15, 0),
+      atHour(15, 1),
+      atHour(15, 2),
+      atHour(16, 0),
+      atHour(16, 1),
+      atHour(22, 0),
+      atHour(22, 1),
+      atHour(22, 2),
+      atHour(22, 3),
+    ];
+
+    const rhythm = buildHourlyRhythm(entries);
+    expect(rhythm.total).toBe(10);
+    expect(rhythm.maxCount).toBe(4);
+    expect(rhythm.peakHour).toBe(22);
+    expect(rhythm.counts[15]).toBe(3);
+    expect(rhythm.counts[22]).toBe(4);
+    expect(rhythm.peakSpans.length).toBe(2);
+    expect(rhythm.peakSpans[0].label).toBe('午后高峰');
+    expect(rhythm.peakSpans[1].label).toBe('深夜高峰');
+  });
+
+  it('computes real 7-day comparison, longest waking quiet span, and featured notes for R4 postcard', () => {
+    const now = new Date(2026, 11, 15, 20, 0, 0).getTime();
+    const dayMs = 86400000;
+    const entries = [
+      // Prior week (4 sticks, 60m avg interval)
+      makeEntry({ id: 'p1', timestamp: now - 10 * dayMs }),
+      makeEntry({ id: 'p2', timestamp: now - 10 * dayMs + 60 * 60000 }),
+      makeEntry({ id: 'p3', timestamp: now - 9 * dayMs }),
+      makeEntry({ id: 'p4', timestamp: now - 9 * dayMs + 60 * 60000 }),
+      // Current week (2 sticks, 240m waking gap, with a reflection note)
+      makeEntry({ id: 'c1', timestamp: now - 2 * dayMs, tag: '放空', note: '阳台风很大' }),
+      makeEntry({ id: 'c2', timestamp: now - 2 * dayMs + 240 * 60000, tag: '饭后' }),
+    ];
+
+    const report = buildPostcardReport(entries, 7, now);
+    expect(report.periodCount).toBe(2);
+    expect(report.prevPeriodCount).toBe(4);
+    expect(report.countDelta).toBe(-2);
+    expect(report.avgIntervalMin).toBe(240);
+    expect(report.intervalDeltaMin).toBe(180);
+    expect(report.longestQuietMin).toBe(240);
+    expect(report.savedCost).toBeCloseTo(2.6, 1);
+    expect(report.notes).toHaveLength(1);
+    expect(report.notes[0].text).toBe('阳台风很大');
+    expect(formatMinutesChineseProse(258)).toBe('4 小时 18 分');
+    expect(formatMinutesChineseProse(45)).toBe('45 分钟');
   });
 });

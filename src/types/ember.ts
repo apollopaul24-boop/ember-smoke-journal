@@ -84,6 +84,7 @@ export interface SmokeEntry {
   durationSec: number;
   mode: BurnMode;
   tag?: string;
+  note?: string;
   packId: string;
   packName: string;
   tarMg: number;

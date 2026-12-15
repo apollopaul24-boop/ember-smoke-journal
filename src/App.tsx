@@ -90,6 +90,7 @@ export function App() {
             store.addEntry({ durationSec, mode, timestamp })
           }
           onUpdateTag={store.updateEntryTag}
+          onUpdateNote={store.updateEntryNote}
           onUndoEntry={store.removeEntry}
           onAddCustomTag={store.addCustomTag}
           onChangeMode={(mode) => store.updateSettings({ defaultMode: mode })}
@@ -103,8 +104,10 @@ export function App() {
           todayEntries={todayEntries}
           settings={store.settings}
           resolvedTheme={resolvedTheme}
+          activePalette={activePalette}
           accentColor={activeAccent}
           onUpdateTag={store.updateEntryTag}
+          onUpdateNote={store.updateEntryNote}
           onRemoveEntry={store.removeEntry}
         />
       )}

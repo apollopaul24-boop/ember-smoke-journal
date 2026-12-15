@@ -206,7 +206,7 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-dvh w-full bg-[var(--paper-canvas)] text-[var(--ink-primary)] transition-colors duration-200 lg:flex">
+    <div className="min-h-dvh w-full overflow-x-clip bg-[var(--paper-canvas)] text-[var(--ink-primary)] transition-colors duration-200 lg:flex">
       <div className="ios-pwa-top-guard" aria-hidden="true" />
       {/* DESKTOP CLAUDE.AI-LINEAGE LEFT SIDEBAR */}
       <aside className="hidden lg:flex lg:w-[272px] lg:shrink-0 lg:flex-col lg:border-r lg:border-[var(--paper-hairline)] lg:bg-[var(--paper-sidebar)] lg:px-5 lg:py-7 transition-colors duration-200">

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Trash2 } from 'lucide-react';
-import type { EmberSettings, ResolvedTheme, SmokeEntry } from '../types/ember';
+import { Mail, Trash2 } from 'lucide-react';
+import type { EmberSettings, ResolvedTheme, SmokeEntry, ThemePaletteDefinition } from '../types/ember';
 import {
   DEFAULT_CONTEXT_TAGS,
   buildDayBuckets,
@@ -13,7 +13,10 @@ import {
   formatTimeHHMM,
   startOfLocalDay,
 } from '../utils/analytics';
+import { soundEngine } from '../engine/soundEngine';
 import { ClaudeSpotArt } from './ClaudeArt';
+import { HourlyInkStaff } from './HourlyInkStaff';
+import { PostcardModal } from './PostcardModal';
 
 type RangeKey = 'today' | '7d' | '30d';
 
@@ -22,8 +25,10 @@ interface RhythmViewProps {
   todayEntries: SmokeEntry[];
   settings: EmberSettings;
   resolvedTheme: ResolvedTheme;
+  activePalette: ThemePaletteDefinition;
   accentColor: string;
   onUpdateTag: (id: string, tag: string | undefined) => void;
+  onUpdateNote: (id: string, note: string | undefined) => void;
   onRemoveEntry: (id: string) => void;
 }
 
@@ -32,14 +37,18 @@ export function RhythmView({
   todayEntries,
   settings,
   resolvedTheme,
+  activePalette,
   accentColor,
   onUpdateTag,
+  onUpdateNote,
   onRemoveEntry,
 }: RhythmViewProps) {
   const [range, setRange] = useState<RangeKey>('today');
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [editingNoteDraft, setEditingNoteDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  const [postcardOpen, setPostcardOpen] = useState(false);
 
   const nowMs = Date.now();
   const todayTotals = useMemo(() => computeTotals(todayEntries), [todayEntries]);
@@ -93,9 +102,23 @@ export function RhythmView({
   return (
     <div className="flex flex-col gap-5 pb-4">
       <div>
-        <h1 className="font-editorial text-[26px] sm:text-[28px] leading-tight font-medium tracking-[-0.015em] text-[var(--ink-primary)]">
-          踪迹 · <span className="italic font-normal text-[var(--ink-secondary)]">Trace</span>
-        </h1>
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="font-editorial text-[26px] sm:text-[28px] leading-tight font-medium tracking-[-0.015em] text-[var(--ink-primary)]">
+            踪迹 · <span className="italic font-normal text-[var(--ink-secondary)]">Trace</span>
+          </h1>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playSliderTick();
+              setPostcardOpen(true);
+            }}
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--ink-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-[var(--clay-border)] hover:bg-[var(--clay-tint)] active:scale-[0.98]"
+            aria-label="生成极简周报明信片"
+          >
+            <Mail className="h-3.5 w-3.5 text-[var(--clay-primary)]" strokeWidth={1.85} />
+            <span>明信片</span>
+          </button>
+        </div>
         <p className="mt-1 text-[13px] text-[var(--ink-muted)]">{subtitle}</p>
 
         <div
@@ -176,7 +199,7 @@ export function RhythmView({
                 <span className="text-[12px] font-medium tracking-[0.04em] text-[var(--ink-secondary)]">
                   今日时间轴
                 </span>
-                <span className="text-[11.5px] text-[var(--ink-muted)]">轻点标签可修改情境</span>
+                <span className="text-[11.5px] text-[var(--ink-muted)]">轻点可编辑情境与一言</span>
               </div>
 
               <div className="relative space-y-0">
@@ -208,17 +231,39 @@ export function RhythmView({
                         </div>
 
                         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setEditingEntryId(isEditing ? null : entry.id)}
-                              className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[12.5px] transition-colors ${
-                                entry.tag
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingEntryId(null);
+                                } else {
+                                  setEditingEntryId(entry.id);
+                                  setEditingNoteDraft(entry.note ?? '');
+                                }
+                              }}
+                              className={`inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-0.5 text-[12.5px] transition-colors ${
+                                entry.tag || entry.note
                                   ? 'bg-[var(--paper-canvas)] text-[var(--ink-primary)] border border-[var(--paper-hairline)]'
                                   : 'border border-dashed border-[var(--paper-strong)] text-[var(--ink-muted)]'
                               }`}
                             >
-                              {entry.tag ?? '+ 情境'}
+                              {entry.tag && (
+                                <span className="shrink-0 font-medium text-[var(--ink-primary)]">
+                                  {entry.tag}
+                                </span>
+                              )}
+                              {entry.tag && entry.note && (
+                                <span className="shrink-0 text-[var(--ink-faint)]" aria-hidden="true">
+                                  ·
+                                </span>
+                              )}
+                              {entry.note && (
+                                <span className="truncate text-[var(--ink-secondary)]">
+                                  {entry.note}
+                                </span>
+                              )}
+                              {!entry.tag && !entry.note && <span>+ 情境 · 一言</span>}
                             </button>
                           </div>
 
@@ -250,24 +295,50 @@ export function RhythmView({
                       </div>
 
                       {isEditing && (
-                        <div className="mb-2 ml-[68px] flex flex-wrap gap-1.5 rounded-[14px] border border-[var(--paper-hairline)] bg-[var(--paper-canvas)] p-2.5">
-                          {allTags.map((t) => (
+                        <div className="mb-2 ml-[68px] flex flex-col gap-2 rounded-[14px] border border-[var(--paper-hairline)] bg-[var(--paper-canvas)] p-2.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            {allTags.map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => {
+                                  onUpdateTag(entry.id, entry.tag === t ? undefined : t);
+                                }}
+                                className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] transition-colors ${
+                                  entry.tag === t
+                                    ? 'bg-[var(--clay-tint)] text-[var(--clay-deep)] border border-[var(--clay-border)]'
+                                    : 'bg-[var(--paper-recessed)] text-[var(--ink-secondary)]'
+                                }`}
+                              >
+                                {t}
+                              </button>
+                            ))}
+                          </div>
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              onUpdateNote(entry.id, editingNoteDraft);
+                              setEditingEntryId(null);
+                            }}
+                            className="flex items-center gap-1.5"
+                          >
+                            <input
+                              id={`entry-note-${entry.id}`}
+                              name="entryNote"
+                              type="text"
+                              value={editingNoteDraft}
+                              onChange={(e) => setEditingNoteDraft(e.target.value)}
+                              maxLength={24}
+                              placeholder="此刻一言（如：阳台风很大）"
+                              className="min-w-0 flex-1 rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] px-3 py-1 text-[12px] text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)] focus:outline-none"
+                            />
                             <button
-                              key={t}
-                              type="button"
-                              onClick={() => {
-                                onUpdateTag(entry.id, entry.tag === t ? undefined : t);
-                                setEditingEntryId(null);
-                              }}
-                              className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] ${
-                                entry.tag === t
-                                  ? 'bg-[var(--clay-tint)] text-[var(--clay-deep)] border border-[var(--clay-border)]'
-                                  : 'bg-[var(--paper-recessed)] text-[var(--ink-secondary)]'
-                              }`}
+                              type="submit"
+                              className="whitespace-nowrap rounded-full bg-[var(--cta-bg)] px-3 py-1 text-[11.5px] font-medium text-[var(--cta-ink)]"
                             >
-                              {t}
+                              保存
                             </button>
-                          ))}
+                          </form>
                         </div>
                       )}
                     </div>
@@ -377,6 +448,14 @@ export function RhythmView({
             )}
           </div>
 
+          {/* T1: 24-Hour Ink-Dot Musical Staff ("五线谱墨点星带") */}
+          <HourlyInkStaff
+            entries={periodEntries}
+            theme={resolvedTheme}
+            palette={activePalette}
+            periodLabel={range === '30d' ? '近 30 日' : '近 7 日'}
+          />
+
           <div className="rounded-[22px] bg-[var(--paper-oatmeal)] px-5 py-4">
             <div className="flex items-center justify-between">
               <h2 className="text-[13px] font-medium text-[var(--ink-primary)]">触发情境分布</h2>
@@ -411,6 +490,15 @@ export function RhythmView({
           </div>
         </>
       )}
+
+      <PostcardModal
+        open={postcardOpen}
+        initialDays={range === '30d' ? 30 : 7}
+        entries={entries}
+        theme={resolvedTheme}
+        palette={activePalette}
+        onClose={() => setPostcardOpen(false)}
+      />
     </div>
   );
 }

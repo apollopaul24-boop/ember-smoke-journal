@@ -100,19 +100,19 @@ export function createSampleWeekEntries(pack: PackPreset, nowMs: number = Date.n
   const todayStart = startOfLocalDay(nowMs);
   const nowHour = new Date(nowMs).getHours();
   const cost = Math.round((pack.pricePerPack / pack.sticksPerPack) * 100) / 100;
-  const sampleDays: Array<{ offset: number; hours: Array<[number, number, string]> }> = [
-    { offset: 6, hours: [[9, 10, '饭后'], [11, 20, '工作间隙'], [13, 30, '饭后'], [15, 50, '压力'], [18, 40, '社交'], [21, 15, '放空']] },
-    { offset: 5, hours: [[8, 45, '工作间隙'], [10, 35, '压力'], [12, 50, '饭后'], [14, 30, '工作间隙'], [16, 20, '压力'], [18, 10, '工作间隙'], [20, 0, '社交'], [22, 10, '放空'], [23, 5, '放空']] },
+  const sampleDays: Array<{ offset: number; hours: Array<[number, number, string, string?]> }> = [
+    { offset: 6, hours: [[9, 10, '饭后'], [11, 20, '工作间隙'], [13, 30, '饭后'], [15, 50, '压力', '下午会刚开完'], [18, 40, '社交'], [21, 15, '放空']] },
+    { offset: 5, hours: [[8, 45, '工作间隙'], [10, 35, '压力'], [12, 50, '饭后'], [14, 30, '工作间隙'], [16, 20, '压力'], [18, 10, '工作间隙'], [20, 0, '社交'], [22, 10, '放空', '窗外刚下完雨'], [23, 5, '放空']] },
     { offset: 4, hours: [[9, 30, '饭后'], [12, 15, '饭后'], [15, 10, '工作间隙'], [18, 25, '放空'], [21, 0, '放空']] },
-    { offset: 3, hours: [[9, 0, '工作间隙'], [11, 10, '工作间隙'], [13, 25, '饭后'], [15, 45, '压力'], [18, 5, '社交'], [20, 20, '饭后'], [22, 0, '放空']] },
-    { offset: 2, hours: [[9, 25, '饭后'], [12, 5, '工作间隙'], [14, 40, '工作间隙'], [17, 15, '压力'], [20, 10, '饭后'], [22, 30, '放空']] },
+    { offset: 3, hours: [[9, 0, '工作间隙'], [11, 10, '工作间隙'], [13, 25, '饭后'], [15, 45, '压力', '改完一版方案'], [18, 5, '社交'], [20, 20, '饭后'], [22, 0, '放空']] },
+    { offset: 2, hours: [[9, 25, '饭后'], [12, 5, '工作间隙'], [14, 40, '工作间隙'], [17, 15, '压力'], [20, 10, '饭后'], [22, 30, '放空', '夜里风很凉']] },
     { offset: 1, hours: [[9, 0, '饭后'], [10, 55, '工作间隙'], [12, 50, '饭后'], [14, 55, '压力'], [17, 10, '工作间隙'], [19, 30, '饭后'], [21, 45, '放空']] },
     {
       offset: 0,
       hours: [
         [Math.max(8, nowHour - 5), 15, '饭后'],
-        [Math.max(9, nowHour - 3), 25, '工作间隙'],
-        [Math.max(10, nowHour - 1), 10, '放空'],
+        [Math.max(9, nowHour - 3), 25, '工作间隙', '喝完一杯冰美式'],
+        [Math.max(10, nowHour - 1), 10, '放空', '阳台风很大'],
       ],
     },
   ];
@@ -120,7 +120,7 @@ export function createSampleWeekEntries(pack: PackPreset, nowMs: number = Date.n
   const out: SmokeEntry[] = [];
   for (const day of sampleDays) {
     const dayBase = todayStart - day.offset * 86400000;
-    for (const [hh, mm, tag] of day.hours) {
+    for (const [hh, mm, tag, note] of day.hours) {
       const ts = dayBase + (hh * 60 + mm) * 60000;
       if (ts < nowMs - 60000) {
         out.push({
@@ -129,6 +129,7 @@ export function createSampleWeekEntries(pack: PackPreset, nowMs: number = Date.n
           durationSec: 165 + Math.floor((hh * 17 + mm) % 90),
           mode: hh % 2 === 0 ? 'live' : 'ritual',
           tag,
+          note,
           packId: pack.id,
           packName: pack.name,
           tarMg: pack.tarMg,
@@ -161,15 +162,18 @@ export function useEmberStore() {
       durationSec: number;
       mode: BurnMode;
       tag?: string;
+      note?: string;
       isBackfill?: boolean;
     }): SmokeEntry => {
       const pack = activePack;
+      const cleanNote = params.note?.trim() || undefined;
       const entry: SmokeEntry = {
         id: makeId(),
         timestamp: params.timestamp ?? Date.now(),
         durationSec: Math.max(1, Math.round(params.durationSec)),
         mode: params.mode,
         tag: params.tag,
+        note: cleanNote,
         packId: pack.id,
         packName: pack.name,
         tarMg: pack.tarMg,
@@ -190,6 +194,14 @@ export function useEmberStore() {
     setState((prev) => ({
       ...prev,
       entries: prev.entries.map((e) => (e.id === id ? { ...e, tag } : e)),
+    }));
+  }, []);
+
+  const updateEntryNote = useCallback((id: string, note: string | undefined) => {
+    const clean = note?.trim().slice(0, 28) || undefined;
+    setState((prev) => ({
+      ...prev,
+      entries: prev.entries.map((e) => (e.id === id ? { ...e, note: clean } : e)),
     }));
   }, []);
 
@@ -287,6 +299,7 @@ export function useEmberStore() {
     activePack,
     addEntry,
     updateEntryTag,
+    updateEntryNote,
     removeEntry,
     updateSettings,
     savePack,

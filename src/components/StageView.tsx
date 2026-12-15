@@ -104,6 +104,7 @@ interface StageViewProps {
   activePalette: ThemePaletteDefinition;
   onLogComplete: (params: { durationSec: number; mode: BurnMode; timestamp?: number }) => SmokeEntry;
   onUpdateTag: (id: string, tag: string | undefined) => void;
+  onUpdateNote: (id: string, note: string | undefined) => void;
   onUndoEntry: (id: string) => void;
   onAddCustomTag: (tag: string) => void;
   onChangeMode: (mode: BurnMode) => void;
@@ -118,6 +119,7 @@ export function StageView({
   activePalette,
   onLogComplete,
   onUpdateTag,
+  onUpdateNote,
   onUndoEntry,
   onAddCustomTag,
   onChangeMode,
@@ -131,6 +133,7 @@ export function StageView({
   const [undoSecondsLeft, setUndoSecondsLeft] = useState(0);
   const [addingTag, setAddingTag] = useState(false);
   const [customTagInput, setCustomTagInput] = useState('');
+  const [restNoteInput, setRestNoteInput] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [breathUiLabelMode, setBreathUiLabelMode] = useState<BreathMode>('idle');
@@ -359,6 +362,7 @@ export function StageView({
         timestamp: opts?.timestamp ?? Date.now(),
       });
       setLastLoggedEntry(created);
+      setRestNoteInput(created.note ?? '');
       engineRef.current.restElapsedSec = 0;
       engineRef.current.burnProgress = 1;
       engineRef.current.emberHeat = 0;
@@ -884,12 +888,17 @@ export function StageView({
     if (!currentRestEntry) return;
     onUndoEntry(currentRestEntry.id);
     setLastLoggedEntry(null);
+    setRestNoteInput('');
     setPhase('idle');
   };
 
   const handleReturnIdle = () => {
+    if (currentRestEntry && restNoteInput.trim() !== (currentRestEntry.note ?? '')) {
+      onUpdateNote(currentRestEntry.id, restNoteInput);
+    }
     setAddingTag(false);
     setCustomTagInput('');
+    setRestNoteInput('');
     setLastLoggedEntry(null);
     setPhase('idle');
   };
@@ -1457,6 +1466,8 @@ export function StageView({
                   className="inline-flex items-center gap-1.5"
                 >
                   <input
+                    id="ember-custom-tag-input"
+                    name="customTag"
                     type="text"
                     value={customTagInput}
                     onChange={(e) => setCustomTagInput(e.target.value)}
@@ -1474,6 +1485,47 @@ export function StageView({
                 </form>
               )}
             </div>
+
+            {/* R4 Inline Joined Reflection Note: [放空 · 阳台风很大] */}
+            {currentRestEntry && (
+              <div className="mt-3 flex items-center gap-2 rounded-full bg-[var(--paper-recessed)] px-3.5 py-2 text-[12.5px]">
+                {currentRestEntry.tag ? (
+                  <>
+                    <span className="shrink-0 font-medium text-[var(--clay-deep)]">
+                      {currentRestEntry.tag}
+                    </span>
+                    <span className="shrink-0 text-[var(--ink-faint)]" aria-hidden="true">
+                      ·
+                    </span>
+                  </>
+                ) : null}
+                <input
+                  id="ember-rest-note-input"
+                  name="restNote"
+                  type="text"
+                  value={restNoteInput}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setRestNoteInput(next);
+                    onUpdateNote(currentRestEntry.id, next);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleReturnIdle();
+                    }
+                  }}
+                  maxLength={24}
+                  placeholder={
+                    currentRestEntry.tag
+                      ? '顺手记一句此刻心境（如：阳台风很大）'
+                      : '此刻一言 · 记一句当下心境（可留空）'
+                  }
+                  aria-label="此刻一言"
+                  className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                />
+              </div>
+            )}
 
             <div className="mt-4 flex items-center justify-end border-t border-[var(--paper-hairline)] pt-3">
               <button
