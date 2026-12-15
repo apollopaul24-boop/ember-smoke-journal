@@ -6,17 +6,18 @@ import { PreferencesDrawer } from './components/PreferencesDrawer';
 import { RhythmView } from './components/RhythmView';
 import { StageView } from './components/StageView';
 import {
+  acceptStarKnockWithEmoji,
+  appendChatMessage,
   countLiveGlowBeacons,
   createCompanionWhisper,
   createDemoNycBeacons,
-  dismissGlowBeacon,
+  initiateStarKnock,
+  lightOwnRooftopStatus,
   loadGlowBeacons,
   loadGlowPrefs,
-  publishOwnGlowBeacon,
-  receiveSimulatedEchoOnOwnBeacon,
+  resetBeaconConnection,
   saveGlowBeacons,
   saveGlowPrefs,
-  sendRippleToBeacon,
   type CompanionWhisper,
   type GlowBeacon,
   type GlowPrefs,
@@ -97,50 +98,65 @@ export function App() {
     });
   }, []);
 
-  const handlePublishGlowNote = useCallback(
-    (opts: { text: string; status: 'ignited' | 'pausing'; tag?: string }) => {
-      const res = publishOwnGlowBeacon(glowBeacons, {
-        text: opts.text,
-        status: opts.status,
-        tag: opts.tag,
-        hideDistrict: glowPrefs.hideDistrict,
-      });
-      if (res.created) {
+  const handleInitiateKnock = useCallback(
+    (id: string, emoji: string) => {
+      const res = initiateStarKnock(glowBeacons, id, emoji);
+      if (res.didKnock) {
         saveGlowBeacons(res.next);
         setGlowBeacons(res.next);
       }
-      return res.created;
-    },
-    [glowBeacons, glowPrefs.hideDistrict]
-  );
-
-  const handleSendGlowRipple = useCallback(
-    (id: string) => {
-      const res = sendRippleToBeacon(glowBeacons, id);
-      if (res.didRipple) {
-        saveGlowBeacons(res.next);
-        setGlowBeacons(res.next);
-      }
-      return res.didRipple;
+      return res.didKnock;
     },
     [glowBeacons]
   );
 
-  const handleDismissGlowBeacon = useCallback((id: string) => {
+  const handleAcceptKnockWithEmoji = useCallback((id: string, peerEmoji: string) => {
+    let did = false;
     setGlowBeacons((prev) => {
-      const next = dismissGlowBeacon(prev, id);
+      const res = acceptStarKnockWithEmoji(prev, id, peerEmoji);
+      did = res.didConnect;
+      if (res.didConnect) saveGlowBeacons(res.next);
+      return res.next;
+    });
+    return did;
+  }, []);
+
+  const handleSendChatMessage = useCallback(
+    (id: string, sender: 'me' | 'peer', text: string) => {
+      const target = glowBeacons.find((b) => b.id === id);
+      if (!target || target.connection.stage !== 'connected') return false;
+      setGlowBeacons((prev) => {
+        const res = appendChatMessage(prev, id, sender, text);
+        if (res.message) saveGlowBeacons(res.next);
+        return res.next;
+      });
+      return true;
+    },
+    [glowBeacons]
+  );
+
+  const handleResetBeaconConnection = useCallback((id: string) => {
+    setGlowBeacons((prev) => {
+      const next = resetBeaconConnection(prev, id);
       saveGlowBeacons(next);
       return next;
     });
   }, []);
 
-  const handleReceiveSimulatedEcho = useCallback(() => {
-    setGlowBeacons((prev) => {
-      const next = receiveSimulatedEchoOnOwnBeacon(prev);
-      saveGlowBeacons(next);
-      return next;
-    });
-  }, []);
+  const handleLightOwnNightWindow = useCallback(
+    (opts: { tag?: string }) => {
+      setGlowBeacons((prev) => {
+        const next = lightOwnRooftopStatus(prev, {
+          status: 'ignited',
+          tag: opts.tag,
+          hideDistrict: glowPrefs.hideDistrict,
+        });
+        saveGlowBeacons(next);
+        return next;
+      });
+    },
+    [glowPrefs.hideDistrict]
+  );
 
   const handleResetGlowDemo = useCallback(() => {
     const fresh = createDemoNycBeacons();
@@ -192,7 +208,7 @@ export function App() {
           onChangeMode={(mode) => store.updateSettings({ defaultMode: mode })}
           onOpenRhythm={() => handleChangeTab('rhythm')}
           companionWhisper={companionWhisper}
-          onPublishToGlow={({ text, tag }) => handlePublishGlowNote({ text, status: 'ignited', tag })}
+          onLightOwnNightWindow={handleLightOwnNightWindow}
           onOpenGlow={() => setGlowOpen(true)}
           onDemoCompanionWhisper={handleDemoWhisperInPlace}
         />
@@ -234,10 +250,10 @@ export function App() {
         reducedMotion={store.settings.reducedBoil}
         onClose={() => setGlowOpen(false)}
         onToggleHideDistrict={handleToggleGlowHideDistrict}
-        onPublishNote={handlePublishGlowNote}
-        onSendRipple={handleSendGlowRipple}
-        onDismissBeacon={handleDismissGlowBeacon}
-        onReceiveSimulatedEcho={handleReceiveSimulatedEcho}
+        onInitiateKnock={handleInitiateKnock}
+        onAcceptKnockWithEmoji={handleAcceptKnockWithEmoji}
+        onSendChatMessage={handleSendChatMessage}
+        onResetBeaconConnection={handleResetBeaconConnection}
         onResetDemo={handleResetGlowDemo}
         onTriggerDemoWatchRipple={handleTriggerDemoWatchRipple}
       />

@@ -111,7 +111,7 @@ interface StageViewProps {
   onChangeMode: (mode: BurnMode) => void;
   onOpenRhythm: () => void;
   companionWhisper?: CompanionWhisper | null;
-  onPublishToGlow?: (opts: { text: string; tag?: string }) => void;
+  onLightOwnNightWindow?: (opts: { tag?: string }) => void;
   onOpenGlow?: () => void;
   onDemoCompanionWhisper?: (fromDistrict?: string) => void;
 }
@@ -130,7 +130,7 @@ export function StageView({
   onChangeMode,
   onOpenRhythm,
   companionWhisper = null,
-  onPublishToGlow,
+  onLightOwnNightWindow,
   onOpenGlow,
   onDemoCompanionWhisper,
 }: StageViewProps) {
@@ -911,9 +911,9 @@ export function StageView({
     if (currentRestEntry && trimmed !== (currentRestEntry.note ?? '')) {
       onUpdateNote(currentRestEntry.id, restNoteInput);
     }
-    const shouldOpenGlow = tossToGlow && trimmed.length > 0 && Boolean(onPublishToGlow);
-    if (shouldOpenGlow && onPublishToGlow) {
-      onPublishToGlow({ text: trimmed, tag: currentRestEntry?.tag });
+    const shouldOpenGlow = tossToGlow && Boolean(onLightOwnNightWindow);
+    if (shouldOpenGlow && onLightOwnNightWindow) {
+      onLightOwnNightWindow({ tag: currentRestEntry?.tag });
     }
     setAddingTag(false);
     setCustomTagInput('');
@@ -1606,7 +1606,7 @@ export function StageView({
                   />
                 </div>
 
-                {onPublishToGlow && (
+                {onLightOwnNightWindow && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1621,7 +1621,7 @@ export function StageView({
                   >
                     <span className="flex items-center gap-1.5">
                       <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span>匿名点亮一扇同城夜窗（仅寄出这句文字）</span>
+                      <span>顺手点亮我的夜窗（仅显灯火，不公开一言）</span>
                     </span>
                     <span
                       className={`inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
@@ -1641,7 +1641,7 @@ export function StageView({
                 onClick={handleReturnIdle}
                 className="whitespace-nowrap rounded-full bg-[var(--cta-bg)] px-5 py-2 text-[13px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] transition-colors"
               >
-                {tossToGlow && restNoteInput.trim() ? '完成并点亮夜窗' : '完成'}
+                {tossToGlow ? '完成并推开夜窗' : '完成'}
               </button>
             </div>
           </motion.div>

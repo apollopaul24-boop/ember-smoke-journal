@@ -1,60 +1,71 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GLOW_MAX_TEXT_LEN,
-  countLiveGlowBeacons,
+  GLOW_MAX_CHAT_LEN,
+  acceptStarKnockWithEmoji,
+  appendChatMessage,
   createDemoNycBeacons,
-  dismissGlowBeacon,
-  publishOwnGlowBeacon,
-  sanitizeGlowText,
-  sendRippleToBeacon,
+  generateDemoPeerReply,
+  initiateStarKnock,
+  resetBeaconConnection,
+  sanitizeChatText,
 } from './glowService';
 
-describe('glowService (Night Window · Glow demo & protocol)', () => {
-  it('strips URLs and caps note length at 36 characters', () => {
-    const dirty = '看看这个 https://spam.example.com/abc 阳台风很轻，布鲁克林大桥下的灯一排排亮着，试着慢慢呼吸完今晚的夜风呀';
-    const clean = sanitizeGlowText(dirty);
+describe('glowService (Emoji Star Handshake & Chat Unlock)', () => {
+  it('blocks text chat before mutual emoji handshake completes', () => {
+    const beacons = createDemoNycBeacons(1_700_000_000_000);
+    const targetId = beacons[0].id;
+
+    // Cannot chat while idle
+    const attemptIdle = appendChatMessage(beacons, targetId, 'me', '你好呀');
+    expect(attemptIdle.message).toBeNull();
+
+    // Step 1: Send Star + Emoji knock -> pending (still cannot send text!)
+    const { next: pending, didKnock } = initiateStarKnock(beacons, targetId, '🌙', 1_700_000_001_000);
+    expect(didKnock).toBe(true);
+    expect(pending[0].connection.stage).toBe('pending');
+    expect(pending[0].connection.myEmoji).toBe('🌙');
+
+    const attemptPending = appendChatMessage(pending, targetId, 'me', '还没回应能发吗');
+    expect(attemptPending.message).toBeNull();
+
+    // Step 2: Peer accepts Star and replies with an Emoji -> connected!
+    const { next: connected, didConnect } = acceptStarKnockWithEmoji(pending, targetId, '☕', 1_700_000_003_000);
+    expect(didConnect).toBe(true);
+    expect(connected[0].connection.stage).toBe('connected');
+    expect(connected[0].connection.peerEmoji).toBe('☕');
+
+    // Step 3: Text editing & mutual messaging is now unlocked!
+    const { next: afterMe, message: meMsg } = appendChatMessage(
+      connected,
+      targetId,
+      'me',
+      '河边风大吗？',
+      1_700_000_005_000
+    );
+    expect(meMsg).not.toBeNull();
+    expect(afterMe[0].connection.messages).toHaveLength(1);
+
+    const peerReplyText = generateDemoPeerReply(afterMe[0], meMsg!.text);
+    const { next: afterPeer, message: peerMsg } = appendChatMessage(
+      afterMe,
+      targetId,
+      'peer',
+      peerReplyText,
+      1_700_000_007_000
+    );
+    expect(peerMsg?.sender).toBe('peer');
+    expect(afterPeer[0].connection.messages).toHaveLength(2);
+
+    // Resetting connection cleanly returns rooftop to idle with no messages
+    const reset = resetBeaconConnection(afterPeer, targetId);
+    expect(reset[0].connection.stage).toBe('idle');
+    expect(reset[0].connection.messages).toHaveLength(0);
+  });
+
+  it('strips URLs and enforces max chat length', () => {
+    const long = `看看 https://spam.example.com ${'风'.repeat(120)}`;
+    const clean = sanitizeChatText(long);
     expect(clean).not.toContain('http');
-    expect(Array.from(clean).length).toBeLessThanOrEqual(GLOW_MAX_TEXT_LEN);
-  });
-
-  it('publishes own rooftop beacon, replaces previous own beacon, and updates live count', () => {
-    const initial = createDemoNycBeacons(1_700_000_000_000);
-    const liveBefore = countLiveGlowBeacons(initial);
-    expect(liveBefore).toBe(4);
-
-    const { next: afterFirst, created } = publishOwnGlowBeacon(initial, {
-      text: '西村阳台起风了',
-      status: 'ignited',
-      tag: '放空',
-      nowMs: 1_700_000_010_000,
-    });
-    expect(created).not.toBeNull();
-    expect(created?.rooftopId).toBe('west-village');
-    expect(countLiveGlowBeacons(afterFirst)).toBe(5);
-
-    const { next: afterSecond } = publishOwnGlowBeacon(afterFirst, {
-      text: '换一句试试看',
-      status: 'pausing',
-      hideDistrict: true,
-      nowMs: 1_700_000_020_000,
-    });
-    expect(afterSecond.filter((b) => b.isOwn)).toHaveLength(1);
-    expect(afterSecond[0].districtCn).toContain('远方河岸');
-  });
-
-  it('prevents duplicate ripples on the same beacon and supports gentle dismiss', () => {
-    const initial = createDemoNycBeacons(1_700_000_000_000);
-    const target = initial[0];
-
-    const r1 = sendRippleToBeacon(initial, target.id);
-    expect(r1.didRipple).toBe(true);
-    expect(r1.next[0].ripplesCount).toBe(target.ripplesCount + 1);
-
-    const r2 = sendRippleToBeacon(r1.next, target.id);
-    expect(r2.didRipple).toBe(false);
-    expect(r2.next[0].ripplesCount).toBe(target.ripplesCount + 1);
-
-    const afterDismiss = dismissGlowBeacon(r2.next, target.id);
-    expect(afterDismiss.find((b) => b.id === target.id)).toBeUndefined();
+    expect(Array.from(clean).length).toBeLessThanOrEqual(GLOW_MAX_CHAT_LEN);
   });
 });
