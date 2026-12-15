@@ -1,78 +1,64 @@
-import type { ResolvedTheme, ThemePaletteDefinition } from '../types/ember';
+import type { ResolvedTheme } from '../types/ember';
 import type { GlowBeacon, GlowRooftopId } from './glowService';
-import {
-  drawDryBrushStroke,
-  drawOrganicPebble,
-  drawPaperCutPoly,
-  mulberry32,
-  type Vec2,
-} from './dryBrush';
+import { drawDryBrushStroke, drawOrganicPebble, mulberry32, type Vec2 } from './dryBrush';
 
 export interface RooftopAnchor {
   id: GlowRooftopId;
-  /** Logical coordinate inside 680x680 virtual scene */
-  x: number;
-  y: number;
+  /** Normalized [0..1, 0..1] coordinate inside the 864x1152 fine-art paper diorama */
+  u: number;
+  v: number;
   shortLabel: string;
+  labelDx?: number;
+  labelDy?: number;
 }
 
 export interface RippleFlight {
-  from: Vec2;
-  to: Vec2;
+  fromId: GlowRooftopId;
+  toId: GlowRooftopId;
   color: string;
   startedAtMs: number;
   durationMs: number;
 }
 
-interface IsoBuildingSpec {
-  id?: GlowRooftopId;
-  x: number;
-  y: number;
-  w: number;
-  d: number;
-  h: number;
-  windows: number;
-  seed: number;
-  spire?: boolean;
-  shortLabel?: string;
+/**
+ * Calibrated rooftop anchors for V1 (nyc-paper-night.webp, 864x1152):
+ * Every point sits squarely on a real paper rooftop overlooking Brooklyn Bridge & East River.
+ */
+const NIGHT_ANCHORS: Record<GlowRooftopId, RooftopAnchor> = {
+  'west-village': { id: 'west-village', u: 0.25, v: 0.55, shortLabel: '你 · 下城', labelDy: 24 },
+  dumbo: { id: 'dumbo', u: 0.76, v: 0.48, shortLabel: 'DUMBO', labelDy: -26 },
+  soho: { id: 'soho', u: 0.54, v: 0.25, shortLabel: 'SoHo', labelDy: -50 },
+  williamsburg: { id: 'williamsburg', u: 0.78, v: 0.32, shortLabel: 'Williamsburg', labelDy: -48 },
+  les: { id: 'les', u: 0.65, v: 0.19, shortLabel: 'LES', labelDy: -24 },
+  midtown: { id: 'midtown', u: 0.26, v: 0.24, shortLabel: 'FiDi', labelDy: -24 },
+  'brooklyn-heights': { id: 'brooklyn-heights', u: 0.77, v: 0.62, shortLabel: 'BK Heights', labelDy: 24 },
+};
+
+/**
+ * Calibrated rooftop anchors for V4 (nyc-paper-day.webp, 864x1152):
+ * Every point sits squarely on a real cut-paper building / terracotta warehouse rooftop.
+ */
+const DAY_ANCHORS: Record<GlowRooftopId, RooftopAnchor> = {
+  'west-village': { id: 'west-village', u: 0.26, v: 0.54, shortLabel: '你 · 下城', labelDy: 24 },
+  dumbo: { id: 'dumbo', u: 0.63, v: 0.31, shortLabel: 'DUMBO', labelDy: -26 },
+  soho: { id: 'soho', u: 0.24, v: 0.25, shortLabel: 'SoHo', labelDy: -48 },
+  williamsburg: { id: 'williamsburg', u: 0.77, v: 0.27, shortLabel: 'Williamsburg', labelDy: -48 },
+  les: { id: 'les', u: 0.38, v: 0.17, shortLabel: 'LES', labelDy: -24 },
+  midtown: { id: 'midtown', u: 0.21, v: 0.40, shortLabel: 'Tribeca', labelDy: -24 },
+  'brooklyn-heights': { id: 'brooklyn-heights', u: 0.79, v: 0.48, shortLabel: 'BK Heights', labelDy: 24 },
+};
+
+export function getRooftopAnchor(id: GlowRooftopId, mapTheme: ResolvedTheme): RooftopAnchor {
+  return mapTheme === 'dark' ? NIGHT_ANCHORS[id] : DAY_ANCHORS[id];
 }
 
-const SCENE_W = 680;
-const SCENE_H = 620;
-
-const MANHATTAN_BUILDINGS: IsoBuildingSpec[] = [
-  { id: 'midtown', x: 64, y: 262, w: 38, d: 30, h: 132, windows: 7, seed: 901, spire: true, shortLabel: 'Midtown' },
-  { x: 132, y: 282, w: 42, d: 32, h: 92, windows: 5, seed: 903 },
-  { id: 'les', x: 198, y: 308, w: 46, d: 34, h: 72, windows: 4, seed: 904, shortLabel: 'LES' },
-  { id: 'soho', x: 118, y: 394, w: 58, d: 42, h: 56, windows: 6, seed: 905, shortLabel: 'SoHo' },
-  { id: 'west-village', x: 44, y: 468, w: 56, d: 44, h: 46, windows: 4, seed: 906, shortLabel: '你 · 西村' },
-  { x: 170, y: 472, w: 50, d: 38, h: 42, windows: 3, seed: 907 },
-  { x: 90, y: 566, w: 64, d: 46, h: 34, windows: 3, seed: 908 },
-];
-
-const BROOKLYN_BUILDINGS: IsoBuildingSpec[] = [
-  { id: 'williamsburg', x: 486, y: 292, w: 56, d: 40, h: 46, windows: 5, seed: 910, shortLabel: 'Williamsburg' },
-  { x: 566, y: 342, w: 56, d: 40, h: 40, windows: 4, seed: 911 },
-  { id: 'dumbo', x: 448, y: 442, w: 66, d: 46, h: 50, windows: 6, seed: 912, shortLabel: 'DUMBO' },
-  { x: 546, y: 508, w: 60, d: 44, h: 36, windows: 3, seed: 913 },
-  { id: 'brooklyn-heights', x: 414, y: 578, w: 64, d: 46, h: 32, windows: 3, seed: 914, shortLabel: 'BK Heights' },
-];
-
-function roofCenterOf(b: IsoBuildingSpec): Vec2 {
-  return [b.x + (b.w + b.d) * 0.5, b.y - b.h + (b.d * 0.32 - b.w * 0.35) * 0.5];
+export function getPaperMapAssetUrl(mapTheme: ResolvedTheme): string {
+  const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return `${normalizedBase}maps/${mapTheme === 'dark' ? 'nyc-paper-night.webp' : 'nyc-paper-day.webp'}`;
 }
 
-export const ROOFTOP_ANCHORS: Record<GlowRooftopId, RooftopAnchor> = (() => {
-  const map = {} as Record<GlowRooftopId, RooftopAnchor>;
-  for (const b of [...MANHATTAN_BUILDINGS, ...BROOKLYN_BUILDINGS]) {
-    if (!b.id) continue;
-    const [x, y] = roofCenterOf(b);
-    map[b.id] = { id: b.id, x, y, shortLabel: b.shortLabel ?? b.id };
-  }
-  return map;
-})();
-
-function sampleQuad(p0: Vec2, p1: Vec2, p2: Vec2, steps = 28): Vec2[] {
+function sampleQuad(p0: Vec2, p1: Vec2, p2: Vec2, steps = 32): Vec2[] {
   const out: Vec2[] = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -91,25 +77,6 @@ function quadPointAt(p0: Vec2, p1: Vec2, p2: Vec2, t: number): Vec2 {
     mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
     mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1],
   ];
-}
-
-function drawPolygonWithStroke(
-  ctx: CanvasRenderingContext2D,
-  pts: Vec2[],
-  fill: string,
-  stroke?: string,
-  lineWidth = 1.2
-) {
-  drawPaperCutPoly(ctx, pts, fill);
-  if (!stroke) return;
-  ctx.save();
-  ctx.beginPath();
-  pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-  ctx.closePath();
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = lineWidth;
-  ctx.stroke();
-  ctx.restore();
 }
 
 function drawStarSparks(
@@ -133,50 +100,142 @@ function drawStarSparks(
     const x1 = cx + Math.cos(a) * len;
     const y1 = cy + Math.sin(a) * len;
     drawDryBrushStroke(ctx, [[x0, y0], [(x0 + x1) / 2, (y0 + y1) / 2], [x1, y1]], {
-      width: 2.0,
+      width: 1.5,
       color,
       alpha,
       seed: seed + i * 7,
       bristles: 2,
-      wobbleAmp: 0.35,
+      wobbleAmp: 0.25,
     });
   }
 }
 
-export function getRiverfrontTransform(cssW: number, cssH: number, panX: number) {
-  const scale = Math.max(cssW / SCENE_W, cssH / SCENE_H);
-  const drawW = SCENE_W * scale;
-  const drawH = SCENE_H * scale;
-  const maxPan = Math.max(42, (drawW - cssW) * 0.5 + 34);
-  const clampedPan = Math.max(-maxPan, Math.min(maxPan, panX));
-  const offsetX = (cssW - drawW) * 0.5 + clampedPan;
-  const offsetY = (cssH - drawH) * 0.5;
-  return { scale, offsetX, offsetY, maxPan, clampedPan };
+function drawPillLabel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  text: string,
+  isDark: boolean,
+  highlight: boolean,
+  highlightTone: 'sage' | 'clay' = 'sage',
+  cssW = 440
+) {
+  ctx.save();
+  ctx.font = `${highlight ? '600' : '500'} 10.5px "Inter", "Noto Sans SC", -apple-system, sans-serif`;
+  const tw = ctx.measureText(text).width;
+  const pw = tw + 13;
+  const ph = 20;
+  const cx = Math.max(pw / 2 + 10, Math.min(cssW - pw / 2 - 10, x));
+  ctx.beginPath();
+  ctx.roundRect(cx - pw / 2, y - ph / 2, pw, ph, 10);
+  if (isDark) {
+    ctx.fillStyle = highlight
+      ? highlightTone === 'sage'
+        ? 'rgba(24, 35, 27, 0.88)'
+        : 'rgba(42, 26, 21, 0.88)'
+      : 'rgba(20, 19, 17, 0.78)';
+    ctx.strokeStyle = highlight ? 'rgba(244,242,236,0.24)' : 'rgba(244,242,236,0.14)';
+  } else {
+    ctx.fillStyle = highlight
+      ? highlightTone === 'sage'
+        ? 'rgba(232, 242, 234, 0.94)'
+        : 'rgba(246, 231, 224, 0.94)'
+      : 'rgba(250, 249, 245, 0.88)';
+    ctx.strokeStyle = highlight ? 'rgba(20,20,19,0.16)' : 'rgba(20,20,19,0.1)';
+  }
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = isDark
+    ? highlight
+      ? highlightTone === 'sage'
+        ? '#D3ECDA'
+        : '#F7C2AE'
+      : '#F0ECE3'
+    : highlight
+      ? highlightTone === 'sage'
+        ? '#2E4F35'
+        : '#8A3C20'
+      : '#262421';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cx, y + 0.5);
+  ctx.restore();
 }
 
+const IMG_ASPECT = 864 / 1152; // 0.75 (exact 3:4)
+
 /**
- * Hit-tests pointer coordinates (in CSS pixels relative to canvas) against all active beacons.
+ * Computes cover-fit + zoom + clamped pan geometry so the paper diorama always fills
+ * the viewport cleanly with zero exposed edges while keeping rooftop pins locked to pixels.
  */
+export function getDioramaViewport(
+  cssW: number,
+  cssH: number,
+  panX: number,
+  panY: number,
+  zoom = 1.04
+) {
+  const containerAspect = cssW / Math.max(1, cssH);
+  let baseW: number;
+  let baseH: number;
+  if (containerAspect > IMG_ASPECT) {
+    baseW = cssW;
+    baseH = cssW / IMG_ASPECT;
+  } else {
+    baseH = cssH;
+    baseW = cssH * IMG_ASPECT;
+  }
+  const drawW = baseW * zoom;
+  const drawH = baseH * zoom;
+
+  // Slightly favor upper-middle where Brooklyn Bridge & active rooftops live (leaving bottom for card)
+  const defaultOffsetX = (cssW - drawW) * 0.5;
+  const defaultOffsetY = Math.min(0, (cssH - drawH) * 0.22);
+
+  const minX = cssW - drawW;
+  const maxX = 0;
+  const minY = cssH - drawH;
+  const maxY = 0;
+
+  const drawX = Math.max(minX, Math.min(maxX, defaultOffsetX + panX));
+  const drawY = Math.max(minY, Math.min(maxY, defaultOffsetY + panY));
+
+  const clampedPanX = drawX - defaultOffsetX;
+  const clampedPanY = drawY - defaultOffsetY;
+
+  return { drawX, drawY, drawW, drawH, clampedPanX, clampedPanY };
+}
+
+export function anchorToCanvasPx(
+  id: GlowRooftopId,
+  mapTheme: ResolvedTheme,
+  vp: ReturnType<typeof getDioramaViewport>
+): Vec2 {
+  const a = getRooftopAnchor(id, mapTheme);
+  return [vp.drawX + a.u * vp.drawW, vp.drawY + a.v * vp.drawH];
+}
+
 export function hitTestRooftop(
   cssX: number,
   cssY: number,
   cssW: number,
   cssH: number,
   panX: number,
+  panY: number,
+  zoom: number,
+  mapTheme: ResolvedTheme,
   beacons: GlowBeacon[]
 ): GlowBeacon | null {
-  const { scale, offsetX, offsetY } = getRiverfrontTransform(cssW, cssH, panX);
-  const sx = (cssX - offsetX) / scale;
-  const sy = (cssY - offsetY) / scale;
-
+  const vp = getDioramaViewport(cssW, cssH, panX, panY, zoom);
   let best: GlowBeacon | null = null;
-  let bestDist = 48; // generous touch hit target in virtual scene coords
+  let bestDist = 34; // generous finger hit radius in CSS pixels
   for (const b of beacons) {
-    const anchor = ROOFTOP_ANCHORS[b.rooftopId];
-    if (!anchor) continue;
-    const dist = Math.hypot(sx - anchor.x, sy - anchor.y);
-    if (dist < bestDist) {
-      bestDist = dist;
+    const [px, py] = anchorToCanvasPx(b.rooftopId, mapTheme, vp);
+    const d = Math.hypot(cssX - px, cssY - py);
+    if (d < bestDist) {
+      bestDist = d;
       best = b;
     }
   }
@@ -184,10 +243,11 @@ export function hitTestRooftop(
 }
 
 /**
- * Approved Concept A4 ("立体折纸河岸微缩城" — Isometric Pop-Up Paper NYC Riverfront):
- * Real-time animated hand-cut Lower Manhattan + East River + Brooklyn Bridge + Brooklyn rooftops
- * with rising 7Hz dry-brush smoke on ignited roofs, pulsing sage stars on pausing roofs,
- * and cross-bridge companion star flights. Fully synced to Day/Night & all 4 palettes.
+ * Approved Concept V1 (Midnight Handmade Paper Diorama) + V4 (Daylight Cut-Paper Relief NYC):
+ * Renders the full-bleed fine-art NYC paper diorama with unified 60fps interactive overlay:
+ * - Real-time rising 7Hz dry-brush smoke on ignited rooftops
+ * - Breathing sage dry-brush stars on pausing rooftops
+ * - Animated cross-bridge dotted arc with patrolling spark & live ripple star flights
  */
 export function renderRiverfrontScene(
   ctx: CanvasRenderingContext2D,
@@ -196,11 +256,14 @@ export function renderRiverfrontScene(
   dpr: number,
   opts: {
     nowMs: number;
-    theme: ResolvedTheme;
-    palette: ThemePaletteDefinition;
+    mapTheme: ResolvedTheme;
+    backdropImg: HTMLImageElement | null;
+    imageFade: number;
     beacons: GlowBeacon[];
     selectedBeaconId: string | null;
     panX: number;
+    panY: number;
+    zoom: number;
     flights: RippleFlight[];
     reducedMotion?: boolean;
     hideOwnDistrict?: boolean;
@@ -208,453 +271,290 @@ export function renderRiverfrontScene(
 ) {
   const {
     nowMs,
-    theme,
-    palette,
+    mapTheme,
+    backdropImg,
+    imageFade,
     beacons,
     selectedBeaconId,
     panX,
+    panY,
+    zoom,
     flights,
     reducedMotion = false,
     hideOwnDistrict = false,
   } = opts;
 
-  const isDark = theme === 'dark';
-  const c = palette.colors;
+  const isDark = mapTheme === 'dark';
   const tSec = nowMs / 1000;
-  const boilStep = reducedMotion ? 0 : Math.floor(nowMs / 150) % 3;
-
-  // Cohesive theme-aware material palette (matte warm paper by day, obsidian charcoal by night)
-  const skyBg = isDark ? '#1A1918' : '#EDE9DF';
-  const riverBg = isDark ? '#121110' : '#DED9CC';
-  const bankBg = isDark ? '#23211F' : '#F6F4EC';
-  const bankStroke = isDark ? 'rgba(244,242,236,0.11)' : 'rgba(110,104,95,0.22)';
-
-  const bTop = isDark ? '#3D3934' : '#FAF9F5';
-  const bLeft = isDark ? '#312E2A' : '#EDE9DF';
-  const bRight = isDark ? '#272421' : '#E3DEC9';
-  const bStroke = isDark ? 'rgba(244,242,236,0.09)' : 'rgba(98,92,82,0.22)';
-  const winGlow = isDark ? 'rgba(236, 198, 146, 0.36)' : 'rgba(148, 134, 114, 0.25)';
-
-  const bridgeDeckCol = isDark ? '#9E978B' : '#6F685E';
-  const bridgeTowerFill = isDark ? '#49443E' : '#DDD7C9';
-  const bridgeCableCol = isDark ? '#B8B1A5' : '#857E73';
-
-  const emberCol = '#D97757'; // Sacred warm ember invariant
-  const sageCol = isDark ? '#88AD8F' : '#5F8266';
-  const sageLight = isDark ? '#C5E1CA' : '#4C6E53';
-  const ashCol = isDark ? '#9E978C' : '#968F84';
-  const selfInk = isDark ? '#F4F2EC' : '#141413';
-  const selfCore = isDark ? '#1A1918' : '#FAF9F5';
-  const labelMuted = isDark ? '#B9B2A7' : '#655F56';
-  const labelActive = isDark ? '#F4F2EC' : '#1F1E1D';
-  const smokeCol = isDark ? '#E7DFD3' : '#6F6A62';
-
-  const { scale, offsetX, offsetY } = getRiverfrontTransform(cssW, cssH, panX);
+  const boilStep = reducedMotion ? 0 : Math.floor(nowMs / 155) % 3;
+  const vp = getDioramaViewport(cssW, cssH, panX, panY, zoom);
 
   ctx.save();
   ctx.scale(dpr, dpr);
-  ctx.fillStyle = skyBg;
+
+  // Base archival paper tone while artwork fades in
+  ctx.fillStyle = isDark ? '#161514' : '#ECE7DC';
   ctx.fillRect(0, 0, cssW, cssH);
 
-  ctx.translate(offsetX, offsetY);
-  ctx.scale(scale, scale);
-
-  // 1. Ambient night stars or soft paper sky horizon lines
-  const starRand = mulberry32(888);
-  if (isDark) {
-    for (let i = 0; i < 24; i++) {
-      const sx = 20 + starRand() * (SCENE_W - 40);
-      const sy = 18 + starRand() * 168;
-      const tw = reducedMotion ? 1 : 0.65 + 0.35 * Math.sin(tSec * (1.2 + (i % 4) * 0.4) + i);
-      drawOrganicPebble(ctx, sx, sy, 1.8, 1.8, 0, '#B5AEA2', 800 + i);
-      ctx.save();
-      ctx.globalAlpha = 0.26 * tw;
-      ctx.fillStyle = '#F4F2EC';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 1.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-  } else {
-    drawDryBrushStroke(ctx, [[46, 86], [190, 78], [340, 88]], {
-      width: 1.5,
-      color: '#B5AEA2',
-      alpha: 0.28,
-      seed: 801,
-      bristles: 2,
-    });
-    drawDryBrushStroke(ctx, [[420, 62], [540, 56], [634, 66]], {
-      width: 1.4,
-      color: '#B5AEA2',
-      alpha: 0.24,
-      seed: 802,
-      bristles: 2,
-    });
+  // 1. Full-bleed V1 / V4 Fine-Art NYC Handmade Paper Diorama
+  if (backdropImg && backdropImg.complete && backdropImg.naturalWidth > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, imageFade));
+    ctx.drawImage(backdropImg, vp.drawX, vp.drawY, vp.drawW, vp.drawH);
+    ctx.restore();
   }
 
-  // 2. East River diagonal channel + gentle drifting dry-brush water ripples
-  drawPaperCutPoly(
-    ctx,
-    [
-      [352, 178],
-      [476, 178],
-      [372, SCENE_H + 40],
-      [182, SCENE_H + 40],
-    ],
-    riverBg
-  );
-  const drift = reducedMotion ? 0 : (tSec * 8) % 36;
-  for (let i = 0; i < 12; i++) {
-    const ry = 206 + i * 36 + drift;
-    const progress = (ry - 178) / (SCENE_H - 150);
-    const rx = 412 - progress * 136;
-    drawDryBrushStroke(ctx, [[rx - 28, ry], [rx + 28, ry + 1.5]], {
-      width: 1.3,
-      color: isDark ? '#706A61' : '#AAA396',
-      alpha: 0.22,
-      seed: 820 + i,
-      bristles: 1,
-    });
-  }
+  const emberCol = '#D97757';
+  const sageCol = isDark ? '#8AB393' : '#537A5B';
+  const sageLight = isDark ? '#CDE7D2' : '#3E6346';
+  const ashCol = isDark ? '#A59E93' : '#857E73';
+  const selfInk = isDark ? '#FAF9F5' : '#141413';
+  const selfCore = isDark ? '#151413' : '#FAF9F5';
+  const smokeCol = isDark ? '#F1EBE1' : '#3B3732';
 
-  // 3. Lower Manhattan (left bank) & Brooklyn (right bank) matte paper grounds
-  drawPolygonWithStroke(
-    ctx,
-    [
-      [-60, 192],
-      [356, 192],
-      [196, SCENE_H + 40],
-      [-60, SCENE_H + 40],
-    ],
-    bankBg,
-    bankStroke,
-    1.5
-  );
-  drawPolygonWithStroke(
-    ctx,
-    [
-      [468, 192],
-      [SCENE_W + 60, 192],
-      [SCENE_W + 60, SCENE_H + 40],
-      [368, SCENE_H + 40],
-    ],
-    bankBg,
-    bankStroke,
-    1.5
-  );
-
-  // 4. Hand-cut isometric paper buildings
-  const drawBuilding = (b: IsoBuildingSpec) => {
-    const { x, y, w, d, h, windows, seed, spire } = b;
-    const top: Vec2[] = [
-      [x, y - h],
-      [x + w, y - h - w * 0.35],
-      [x + w + d, y - h - w * 0.35 + d * 0.32],
-      [x + d, y - h + d * 0.32],
-    ];
-    const left: Vec2[] = [
-      [x, y - h],
-      [x + d, y - h + d * 0.32],
-      [x + d, y + d * 0.32],
-      [x, y],
-    ];
-    const right: Vec2[] = [
-      [x + d, y - h + d * 0.32],
-      [x + w + d, y - h - w * 0.35 + d * 0.32],
-      [x + w + d, y - w * 0.35 + d * 0.32],
-      [x + d, y + d * 0.32],
-    ];
-    drawPolygonWithStroke(ctx, left, bLeft, bStroke, 1.1);
-    drawPolygonWithStroke(ctx, right, bRight, bStroke, 1.1);
-    drawPolygonWithStroke(ctx, top, bTop, bStroke, 1.15);
-
-    if (windows > 0) {
-      const r2 = mulberry32(seed);
-      ctx.save();
-      ctx.fillStyle = winGlow;
-      for (let i = 0; i < windows; i++) {
-        const wy = y - h + 13 + r2() * Math.max(10, h - 22);
-        const wx = x + d + 6 + r2() * Math.max(8, w - 12);
-        ctx.fillRect(wx, wy, 4.2, 3.2);
-      }
-      ctx.restore();
-    }
-
-    if (spire) {
-      const rc = roofCenterOf(b);
-      drawDryBrushStroke(ctx, [rc, [rc[0], rc[1] - 40]], {
-        width: 2.0,
-        color: isDark ? '#9E978B' : '#7D766C',
-        alpha: 0.62,
-        seed: 902,
-        bristles: 1,
-      });
-    }
-  };
-
-  MANHATTAN_BUILDINGS.forEach(drawBuilding);
-  BROOKLYN_BUILDINGS.forEach(drawBuilding);
-
-  // 5. Hand-drawn Brooklyn Bridge (two Gothic stone towers + catenary cables)
-  const brLeft: Vec2 = [214, 444];
-  const brRight: Vec2 = [462, 422];
-  drawDryBrushStroke(ctx, [brLeft, [338, 422], brRight], {
-    width: 3.4,
-    color: bridgeDeckCol,
-    alpha: 0.72,
-    seed: 920,
-    bristles: 2,
-  });
-  const towers: Vec2[] = [
-    [278, 432],
-    [404, 420],
-  ];
-  towers.forEach(([tx, ty]) => {
-    drawPolygonWithStroke(
-      ctx,
-      [
-        [tx - 8, ty + 14],
-        [tx + 8, ty + 14],
-        [tx + 6, ty - 40],
-        [tx - 6, ty - 40],
-      ],
-      bridgeTowerFill,
-      bStroke,
-      1.2
-    );
-  });
-  const cat1 = sampleQuad(brLeft, [248, 424], [278, 392], 14);
-  const cat2 = sampleQuad([278, 392], [341, 430], [404, 382], 18);
-  const cat3 = sampleQuad([404, 382], [434, 412], brRight, 14);
-  [cat1, cat2, cat3].forEach((pts, i) => {
-    drawDryBrushStroke(ctx, pts, {
-      width: 1.5,
-      color: bridgeCableCol,
-      alpha: 0.56,
-      seed: 925 + i,
-      bristles: 1,
-    });
-  });
-
-  // 6. Selected connection arc leaping gracefully over Brooklyn Bridge
-  const selfAnchor = ROOFTOP_ANCHORS['west-village'];
+  const selfPt = anchorToCanvasPx('west-village', mapTheme, vp);
   const selectedBeacon = beacons.find((b) => b.id === selectedBeaconId) ?? null;
+
+  // 2. Active cross-bridge companion arc from You -> Selected rooftop
   if (selectedBeacon && selectedBeacon.rooftopId !== 'west-village') {
-    const dest = ROOFTOP_ANCHORS[selectedBeacon.rooftopId];
-    if (dest) {
-      const fromPt: Vec2 = [selfAnchor.x, selfAnchor.y];
-      const toPt: Vec2 = [dest.x, dest.y];
-      const ctrl: Vec2 = [(fromPt[0] + toPt[0]) * 0.5, Math.min(fromPt[1], toPt[1]) - 118];
-      const arcPts = sampleQuad(fromPt, ctrl, toPt, 30);
+    const destPt = anchorToCanvasPx(selectedBeacon.rooftopId, mapTheme, vp);
+    const arcLift = Math.max(46, Math.hypot(destPt[0] - selfPt[0], destPt[1] - selfPt[1]) * 0.28);
+    const ctrl: Vec2 = [(selfPt[0] + destPt[0]) * 0.5, Math.min(selfPt[1], destPt[1]) - arcLift];
+    const arcPts = sampleQuad(selfPt, ctrl, destPt, 34);
+    const arcColor =
+      selectedBeacon.status === 'pausing'
+        ? isDark
+          ? '#9AC5A3'
+          : '#497052'
+        : isDark
+          ? '#EC9F84'
+          : '#C15F3C';
+
+    ctx.save();
+    ctx.setLineDash([6, 6]);
+    ctx.lineDashOffset = reducedMotion ? 0 : -tSec * 14;
+    ctx.strokeStyle = arcColor;
+    ctx.lineWidth = 2.0;
+    ctx.shadowColor = isDark ? 'rgba(0,0,0,0.65)' : 'rgba(255,255,255,0.85)';
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    arcPts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+    ctx.stroke();
+    ctx.restore();
+
+    // Gentle patrolling spark gliding silently along the bridge arc
+    if (!reducedMotion) {
+      const glideT = (tSec * 0.22) % 1;
+      const gPt = quadPointAt(selfPt, ctrl, destPt, glideT);
       ctx.save();
-      ctx.setLineDash([7, 7]);
-      ctx.lineDashOffset = reducedMotion ? 0 : -tSec * 18;
-      ctx.strokeStyle =
-        selectedBeacon.status === 'pausing'
-          ? isDark
-            ? 'rgba(154, 194, 161, 0.72)'
-            : 'rgba(84, 122, 92, 0.65)'
-          : isDark
-            ? 'rgba(232, 148, 120, 0.68)'
-            : 'rgba(193, 95, 60, 0.62)';
-      ctx.lineWidth = 2.3;
-      ctx.beginPath();
-      arcPts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-      ctx.stroke();
+      ctx.globalAlpha = Math.sin(glideT * Math.PI) * 0.9;
+      drawOrganicPebble(ctx, gPt[0], gPt[1], 5.2, 4.8, 0, arcColor, 10);
+      drawOrganicPebble(ctx, gPt[0], gPt[1], 2.4, 2.2, 0, '#FAF9F5', 11);
       ctx.restore();
     }
   }
 
-  // 7. Your own anchor rooftop (West Village)
+  // 3. Your own rooftop anchor (Lower Manhattan / West Village)
   const ownBeacon = beacons.find((b) => b.isOwn);
-  const selfSelected = ownBeacon && ownBeacon.id === selectedBeaconId;
-  drawOrganicPebble(ctx, selfAnchor.x, selfAnchor.y, 15, 14, 0, selfInk, 940);
+  const selfSelected = Boolean(ownBeacon && ownBeacon.id === selectedBeaconId);
+  const selfAnchor = getRooftopAnchor('west-village', mapTheme);
+
   ctx.save();
-  ctx.globalAlpha = isDark ? 0.16 : 0.1;
-  ctx.fillStyle = selfInk;
-  ctx.beginPath();
-  ctx.arc(selfAnchor.x, selfAnchor.y, 18, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.globalAlpha = isDark ? 0.24 : 0.16;
+  drawOrganicPebble(ctx, selfPt[0], selfPt[1], 14, 13.5, 0, selfInk, 20);
   ctx.restore();
 
   if (ownBeacon) {
     const ownCol = ownBeacon.status === 'pausing' ? sageCol : emberCol;
-    if (selfSelected) {
-      drawStarSparks(ctx, selfAnchor.x, selfAnchor.y, 15, 28, 7, ownCol, 943, 0.85, tSec * 0.12);
+    if (ownBeacon.status === 'ignited') {
+      const s1 = reducedMotion ? -5 : Math.sin(tSec * 1.9) * 5 - 3;
+      const s2 = reducedMotion ? 5 : Math.cos(tSec * 1.5) * 6 + 3;
+      drawDryBrushStroke(
+        ctx,
+        [
+          [selfPt[0], selfPt[1] - 6],
+          [selfPt[0] + s1, selfPt[1] - 19],
+          [selfPt[0] + s2, selfPt[1] - 34],
+          [selfPt[0] - 2, selfPt[1] - 46],
+        ],
+        { width: 2.0, color: smokeCol, alpha: 0.78, seed: 25 + boilStep, bristles: 2, wobbleAmp: 0.3 }
+      );
     }
-    drawOrganicPebble(ctx, selfAnchor.x, selfAnchor.y, 9.5, 9, 0.1, ownCol, 941);
-    drawOrganicPebble(ctx, selfAnchor.x + 1, selfAnchor.y - 1, 3.2, 3, 0, '#FAF9F5', 942);
+    if (selfSelected) {
+      drawStarSparks(ctx, selfPt[0], selfPt[1], 11, 22, 7, ownCol, 28, 0.92, tSec * 0.1);
+    }
+    drawOrganicPebble(ctx, selfPt[0], selfPt[1], 7.5, 7.2, 0.1, ownCol, 21);
+    drawOrganicPebble(ctx, selfPt[0] + 1, selfPt[1] - 1, 2.6, 2.4, 0, '#FAF9F5', 22);
   } else {
-    drawOrganicPebble(ctx, selfAnchor.x, selfAnchor.y, 8, 7.6, 0, selfInk, 941);
-    drawOrganicPebble(ctx, selfAnchor.x, selfAnchor.y, 3.2, 3, 0, selfCore, 942);
+    drawOrganicPebble(ctx, selfPt[0], selfPt[1], 6.8, 6.5, 0, selfInk, 21);
+    drawOrganicPebble(ctx, selfPt[0], selfPt[1], 2.7, 2.5, 0, selfCore, 22);
   }
-  ctx.fillStyle = labelActive;
-  ctx.font = '600 16px "Inter", "Noto Sans SC", -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(hideOwnDistrict ? '你 · 远方' : '你 · 西村', selfAnchor.x + 2, selfAnchor.y + 30);
+  drawPillLabel(
+    ctx,
+    selfPt[0],
+    selfPt[1] + (selfAnchor.labelDy ?? 24),
+    hideOwnDistrict ? '你 · 远方' : selfAnchor.shortLabel,
+    isDark,
+    selfSelected,
+    ownBeacon?.status === 'pausing' ? 'sage' : 'clay',
+    cssW
+  );
 
-  // 8. Other rooftop beacons (animated smoke on ignited, breathing stars on pausing, quiet ash on afterglow)
+  // 4. Other NYC rooftops (live smoke, breathing sage stars, quiet 24h afterglows)
   beacons.forEach((b, idx) => {
     if (b.isOwn) return;
-    const anchor = ROOFTOP_ANCHORS[b.rooftopId];
-    if (!anchor) return;
+    const anchor = getRooftopAnchor(b.rooftopId, mapTheme);
+    const [x, y] = anchorToCanvasPx(b.rooftopId, mapTheme, vp);
     const isSel = b.id === selectedBeaconId;
-    const pulse = reducedMotion ? 0 : Math.sin(tSec * 2.2 + idx * 1.4);
+    const pulse = reducedMotion ? 0 : Math.sin(tSec * 2.2 + idx * 1.35);
 
     if (b.status === 'afterglow') {
-      const r = isSel ? 9 : 6;
+      const r = isSel ? 7 : 4.8;
       ctx.save();
-      ctx.globalAlpha = isSel ? 0.3 : 0.16;
-      drawOrganicPebble(ctx, anchor.x, anchor.y, r * 2.1, r * 2, 0, ashCol, 950 + idx);
+      ctx.globalAlpha = isSel ? 0.34 : 0.2;
+      drawOrganicPebble(ctx, x, y, r * 2.2, r * 2.1, 0, ashCol, 40 + idx);
       ctx.restore();
       if (isSel) {
         ctx.save();
-        ctx.strokeStyle = labelActive;
-        ctx.globalAlpha = 0.65;
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = selfInk;
+        ctx.globalAlpha = 0.78;
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(anchor.x, anchor.y, r + 5, 0, Math.PI * 2);
+        ctx.arc(x, y, r + 4.5, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
-      drawOrganicPebble(ctx, anchor.x, anchor.y, r, r * 0.92, 0.2, ashCol, 955 + idx);
-      ctx.fillStyle = isSel ? labelActive : labelMuted;
-      ctx.font = `${isSel ? '600 16px' : '500 14.5px'} "Inter", "Noto Sans SC", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText(anchor.shortLabel, anchor.x, anchor.y + 26);
+      drawOrganicPebble(ctx, x, y, r, r * 0.94, 0.2, ashCol, 45 + idx);
+      if (isSel) {
+        drawPillLabel(ctx, x + (anchor.labelDx ?? 0), y + (anchor.labelDy ?? -26), `${anchor.shortLabel} · 余温`, isDark, true, 'clay', cssW);
+      }
       return;
     }
 
     const col = b.status === 'pausing' ? sageCol : emberCol;
-    const r = isSel ? 11.5 : 8.5;
+    const r = isSel ? 8.8 : 6.4;
 
-    // Flat matte paper halo
+    // Soft matte halo
     ctx.save();
-    ctx.globalAlpha = isSel ? 0.28 + pulse * 0.05 : 0.18 + pulse * 0.04;
-    drawOrganicPebble(ctx, anchor.x, anchor.y, r * 2.35, r * 2.2, 0, col, 960 + idx);
+    ctx.globalAlpha = isSel ? 0.34 + pulse * 0.05 : 0.24 + pulse * 0.04;
+    drawOrganicPebble(ctx, x, y, r * 2.5, r * 2.4, 0, col, 50 + idx);
     ctx.restore();
 
-    if (b.status === 'pausing') {
-      const sparkOuter = isSel ? 31 + pulse * 2.5 : 22 + pulse * 2;
-      drawStarSparks(
-        ctx,
-        anchor.x,
-        anchor.y,
-        r + 5,
-        sparkOuter,
-        isSel ? 7 : 5,
-        sageLight,
-        970 + idx * 11,
-        isSel ? 0.9 : 0.58,
-        reducedMotion ? 0 : tSec * 0.08
-      );
-    } else {
-      // Rising 7Hz calligraphic dry-brush smoke ribbon above ignited rooftop!
-      const sway1 = reducedMotion ? -7 : Math.sin(tSec * 1.9 + idx) * 8 - 4;
-      const sway2 = reducedMotion ? 6 : Math.cos(tSec * 1.5 + idx) * 9 + 4;
-      const sway3 = reducedMotion ? -2 : Math.sin(tSec * 1.3 + idx + 1.2) * 7;
+    if (b.status === 'ignited') {
+      const sw1 = reducedMotion ? -5 : Math.sin(tSec * 1.9 + idx) * 6 - 3;
+      const sw2 = reducedMotion ? 5 : Math.cos(tSec * 1.5 + idx) * 6 + 3;
+      const sw3 = reducedMotion ? -2 : Math.sin(tSec * 1.2 + idx + 1) * 5;
       drawDryBrushStroke(
         ctx,
         [
-          [anchor.x, anchor.y - 8],
-          [anchor.x + sway1, anchor.y - 25],
-          [anchor.x + sway2, anchor.y - 44],
-          [anchor.x + sway3, anchor.y - 60],
+          [x, y - 6],
+          [x + sw1, y - 19],
+          [x + sw2, y - 34],
+          [x + sw3, y - 47],
         ],
         {
-          width: isSel ? 2.6 : 2.1,
+          width: isSel ? 2.3 : 1.8,
           color: smokeCol,
-          alpha: isSel ? 0.68 : 0.48,
-          seed: 980 + idx * 5 + boilStep,
+          alpha: isSel ? 0.85 : 0.65,
+          seed: 70 + idx * 5 + boilStep,
           bristles: 2,
-          wobbleAmp: 0.4,
+          wobbleAmp: 0.3,
         }
       );
-      if (isSel) {
-        drawStarSparks(ctx, anchor.x, anchor.y, r + 5, 28 + pulse * 2, 6, emberCol, 990 + idx, 0.78);
-      }
     }
 
     if (isSel) {
+      drawStarSparks(
+        ctx,
+        x,
+        y,
+        r + 5,
+        r + 17 + pulse * 1.8,
+        7,
+        b.status === 'pausing' ? sageLight : isDark ? '#F5B59C' : '#C15F3C',
+        90 + idx * 11,
+        0.94,
+        reducedMotion ? 0 : tSec * 0.08
+      );
       ctx.save();
-      ctx.strokeStyle = labelActive;
-      ctx.globalAlpha = 0.75;
-      ctx.lineWidth = 2.0;
+      ctx.strokeStyle = selfInk;
+      ctx.globalAlpha = 0.86;
+      ctx.lineWidth = 1.7;
       ctx.beginPath();
-      ctx.arc(anchor.x, anchor.y, r + 5.5, 0, Math.PI * 2);
+      ctx.arc(x, y, r + 4.2, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+    } else if (b.status === 'pausing') {
+      drawStarSparks(ctx, x, y, r + 3.5, r + 11 + pulse * 1.4, 5, sageLight, 110 + idx * 7, 0.72);
     }
 
-    drawOrganicPebble(ctx, anchor.x, anchor.y, r, r * 0.94, 0.1, col, 965 + idx);
-    drawOrganicPebble(ctx, anchor.x + 1.4, anchor.y - 1.4, r * 0.34, r * 0.32, 0, '#FAF9F5', 968 + idx);
+    drawOrganicPebble(ctx, x, y, r, r * 0.94, 0.1, col, 60 + idx);
+    drawOrganicPebble(ctx, x + 1.2, y - 1.2, r * 0.35, r * 0.33, 0, '#FAF9F5', 65 + idx);
 
-    // Non-overlapping roof label
-    const labelOffsetY = b.rooftopId === 'dumbo' ? 46 : 28;
-    const labelText = isSel && b.status === 'pausing' ? `${anchor.shortLabel} · 静候` : anchor.shortLabel;
-    ctx.fillStyle = isSel ? labelActive : labelMuted;
-    ctx.font = `${isSel ? '600 16.5px' : '500 15px'} "Inter", "Noto Sans SC", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText(labelText, anchor.x + (b.rooftopId === 'dumbo' ? 8 : 0), anchor.y + labelOffsetY);
+    const lblText = isSel && b.status === 'pausing' ? `${anchor.shortLabel} · 静候` : anchor.shortLabel;
+    drawPillLabel(
+      ctx,
+      x + (anchor.labelDx ?? 0),
+      y + (anchor.labelDy ?? -28),
+      lblText,
+      isDark,
+      isSel,
+      b.status === 'pausing' ? 'sage' : 'clay',
+      cssW
+    );
   });
 
-  // 9. Active cross-bridge companion star flights & landing ripples!
+  // 5. Active cross-bridge companion star flights & landing dry-brush bloom!
   for (const f of flights) {
     const elapsed = nowMs - f.startedAtMs;
-    if (elapsed < 0 || elapsed > f.durationMs + 1100) continue;
-    const ctrl: Vec2 = [(f.from[0] + f.to[0]) * 0.5, Math.min(f.from[1], f.to[1]) - 118];
+    if (elapsed < 0 || elapsed > f.durationMs + 1150) continue;
+    const fromPt = anchorToCanvasPx(f.fromId, mapTheme, vp);
+    const toPt = anchorToCanvasPx(f.toId, mapTheme, vp);
+    const lift = Math.max(48, Math.hypot(toPt[0] - fromPt[0], toPt[1] - fromPt[1]) * 0.3);
+    const ctrl: Vec2 = [(fromPt[0] + toPt[0]) * 0.5, Math.min(fromPt[1], toPt[1]) - lift];
 
     if (elapsed <= f.durationMs) {
       const p = elapsed / f.durationMs;
-      const eased = 1 - Math.pow(1 - p, 2.4);
-      const pos = quadPointAt(f.from, ctrl, f.to, eased);
+      const eased = 1 - Math.pow(1 - p, 2.3);
+      const pos = quadPointAt(fromPt, ctrl, toPt, eased);
 
-      // Soft tail
       for (let k = 1; k <= 5; k++) {
-        const tp = Math.max(0, eased - k * 0.038);
-        const tailPos = quadPointAt(f.from, ctrl, f.to, tp);
+        const tp = Math.max(0, eased - k * 0.036);
+        const tailPos = quadPointAt(fromPt, ctrl, toPt, tp);
         ctx.save();
-        ctx.globalAlpha = (1 - k / 6) * 0.55;
-        drawOrganicPebble(ctx, tailPos[0], tailPos[1], 5.5 - k * 0.7, 5 - k * 0.6, 0, f.color, 1100 + k);
+        ctx.globalAlpha = (1 - k / 6) * 0.62;
+        drawOrganicPebble(ctx, tailPos[0], tailPos[1], 4.6 - k * 0.55, 4.2 - k * 0.5, 0, f.color, 1100 + k);
         ctx.restore();
       }
-      drawOrganicPebble(ctx, pos[0], pos[1], 8, 7.6, 0, f.color, 1110);
-      drawOrganicPebble(ctx, pos[0], pos[1], 3.4, 3.2, 0, '#FAF9F5', 1111);
+      drawOrganicPebble(ctx, pos[0], pos[1], 6.4, 6.0, 0, f.color, 1110);
+      drawOrganicPebble(ctx, pos[0], pos[1], 2.8, 2.6, 0, '#FAF9F5', 1111);
     } else {
-      // Landing dry-brush ripple ring + expanding star bloom on recipient roof!
-      const lp = Math.min(1, (elapsed - f.durationMs) / 1100);
+      const lp = Math.min(1, (elapsed - f.durationMs) / 1150);
       const easeOut = 1 - Math.pow(1 - lp, 3);
       const fade = 1 - lp;
       ctx.save();
       ctx.strokeStyle = f.color;
-      ctx.globalAlpha = fade * 0.8;
-      ctx.lineWidth = 2.6 * (1 - lp * 0.4);
+      ctx.globalAlpha = fade * 0.88;
+      ctx.lineWidth = 2.2 * (1 - lp * 0.4);
       ctx.beginPath();
-      ctx.arc(f.to[0], f.to[1], 14 + easeOut * 44, 0, Math.PI * 2);
+      ctx.arc(toPt[0], toPt[1], 10 + easeOut * 34, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
 
       drawStarSparks(
         ctx,
-        f.to[0],
-        f.to[1],
-        14 + easeOut * 16,
-        28 + easeOut * 34,
+        toPt[0],
+        toPt[1],
+        10 + easeOut * 14,
+        22 + easeOut * 28,
         7,
         f.color,
         1120,
-        fade * 0.88,
+        fade * 0.92,
         easeOut * 0.35
       );
     }
   }
-
-  // Subtle accent border glow matching current theme palette at bottom of canvas
-  ctx.save();
-  ctx.globalAlpha = 0.05;
-  ctx.fillStyle = isDark ? c.nightAccent : c.accent;
-  ctx.fillRect(0, SCENE_H - 12, SCENE_W, 12);
-  ctx.restore();
 
   ctx.restore();
 }

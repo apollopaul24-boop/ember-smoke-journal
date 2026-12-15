@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { RotateCcw, Sparkles, Wind, X } from 'lucide-react';
+import { Moon, RotateCcw, Sparkles, Sun, Wind, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ResolvedTheme, ThemePaletteDefinition } from '../types/ember';
 import {
   GLOW_MAX_TEXT_LEN,
@@ -10,8 +10,8 @@ import {
   type GlowPrefs,
 } from '../engine/glowService';
 import {
-  ROOFTOP_ANCHORS,
-  getRiverfrontTransform,
+  getDioramaViewport,
+  getPaperMapAssetUrl,
   hitTestRooftop,
   renderRiverfrontScene,
   type RippleFlight,
@@ -41,7 +41,6 @@ export function NightWindowModal({
   beacons,
   prefs,
   theme,
-  palette,
   reducedMotion = false,
   onClose,
   onToggleHideDistrict,
@@ -53,26 +52,60 @@ export function NightWindowModal({
   onTriggerDemoWatchRipple,
 }: NightWindowModalProps) {
   const [selectedId, setSelectedId] = useState<string | null>(() => beacons[0]?.id ?? null);
+  const [mapTheme, setMapTheme] = useState<ResolvedTheme>(theme);
+  const [zoom, setZoom] = useState(1.04);
   const [draft, setDraft] = useState('');
   const [ownStatus, setOwnStatus] = useState<'ignited' | 'pausing'>('ignited');
   const [echoNotice, setEchoNotice] = useState<string | null>(null);
 
-  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [canvasSize, setCanvasSize] = useState({ w: 380, h: 288 });
+  const [canvasSize, setCanvasSize] = useState({ w: 390, h: 720 });
 
-  const panXRef = useRef(0);
+  const panRef = useRef({ x: 0, y: 0 });
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
-    startPan: number;
+    startPanX: number;
+    startPanY: number;
     moved: boolean;
   } | null>(null);
   const flightsRef = useRef<RippleFlight[]>([]);
   const echoTimersRef = useRef<number[]>([]);
 
-  // Keep selected beacon valid when list changes
+  // Preload both V1 (midnight) and V4 (daylight) handmade paper dioramas smoothly
+  const imagesRef = useRef<{
+    dark: HTMLImageElement | null;
+    light: HTMLImageElement | null;
+    loadedAt: Record<ResolvedTheme, number>;
+  }>({
+    dark: null,
+    light: null,
+    loadedAt: { dark: 0, light: 0 },
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    setMapTheme(theme);
+    setZoom(1.04);
+    panRef.current = { x: 0, y: 0 };
+  }, [open, theme]);
+
+  useEffect(() => {
+    if (!open) return;
+    (['dark', 'light'] as const).forEach((mode) => {
+      if (imagesRef.current[mode]) return;
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        imagesRef.current.loadedAt[mode] = performance.now();
+      };
+      img.src = getPaperMapAssetUrl(mode);
+      imagesRef.current[mode] = img;
+    });
+  }, [open]);
+
   useEffect(() => {
     if (!beacons.length) {
       setSelectedId(null);
@@ -99,10 +132,9 @@ export function NightWindowModal({
     };
   }, []);
 
-  // Measure canvas container cleanly when open
   useEffect(() => {
     if (!open) return;
-    const el = canvasWrapRef.current;
+    const el = stageRef.current;
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
@@ -119,8 +151,8 @@ export function NightWindowModal({
   const propsRef = useRef({
     beacons,
     selectedId,
-    theme,
-    palette,
+    mapTheme,
+    zoom,
     reducedMotion,
     hideDistrict: prefs.hideDistrict,
     canvasSize,
@@ -128,14 +160,14 @@ export function NightWindowModal({
   propsRef.current = {
     beacons,
     selectedId,
-    theme,
-    palette,
+    mapTheme,
+    zoom,
     reducedMotion,
     hideDistrict: prefs.hideDistrict,
     canvasSize,
   };
 
-  // Real-time 60fps isometric NYC riverfront canvas loop while modal is open
+  // Unified 60fps Canvas loop: full-bleed V1/V4 paper diorama + live dry-brush smoke, stars & bridge flights
   useEffect(() => {
     if (!open) return;
     const canvas = canvasRef.current;
@@ -147,15 +179,15 @@ export function NightWindowModal({
       const {
         beacons: curBeacons,
         selectedId: curSel,
-        theme: curTheme,
-        palette: curPalette,
+        mapTheme: curMapTheme,
+        zoom: curZoom,
         reducedMotion: curReduced,
         hideDistrict: curHide,
         canvasSize: curSize,
       } = propsRef.current;
 
       const hasFlights = flightsRef.current.length > 0;
-      const budget = hasFlights ? 16 : curReduced ? 120 : 32;
+      const budget = hasFlights ? 16 : curReduced ? 110 : 32;
       if (lastDraw > 0 && nowPerf - lastDraw < budget) {
         rafId = window.requestAnimationFrame(tick);
         return;
@@ -173,15 +205,21 @@ export function NightWindowModal({
       const ctx = canvas.getContext('2d');
       if (ctx) {
         const nowMs = Date.now();
-        // Prune finished flights
-        flightsRef.current = flightsRef.current.filter((f) => nowMs - f.startedAtMs <= f.durationMs + 1150);
+        flightsRef.current = flightsRef.current.filter((f) => nowMs - f.startedAtMs <= f.durationMs + 1200);
+        const img = imagesRef.current[curMapTheme];
+        const loadedAt = imagesRef.current.loadedAt[curMapTheme];
+        const fade = loadedAt > 0 ? Math.min(1, (nowPerf - loadedAt) / 260) : img?.complete ? 1 : 0;
+
         renderRiverfrontScene(ctx, curSize.w, curSize.h, dpr, {
           nowMs,
-          theme: curTheme,
-          palette: curPalette,
+          mapTheme: curMapTheme,
+          backdropImg: img,
+          imageFade: fade,
           beacons: curBeacons,
           selectedBeaconId: curSel,
-          panX: panXRef.current,
+          panX: panRef.current.x,
+          panY: panRef.current.y,
+          zoom: curZoom,
           flights: flightsRef.current,
           reducedMotion: curReduced,
           hideOwnDistrict: curHide,
@@ -201,6 +239,7 @@ export function NightWindowModal({
   );
 
   const liveCount = useMemo(() => countLiveGlowBeacons(beacons), [beacons]);
+  const isMapDark = mapTheme === 'dark';
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -208,7 +247,8 @@ export function NightWindowModal({
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      startPan: panXRef.current,
+      startPanX: panRef.current.x,
+      startPanY: panRef.current.y,
       moved: false,
     };
   };
@@ -221,8 +261,14 @@ export function NightWindowModal({
     if (Math.hypot(dx, dy) > 6) {
       drag.moved = true;
     }
-    const { clampedPan } = getRiverfrontTransform(canvasSize.w, canvasSize.h, drag.startPan + dx);
-    panXRef.current = clampedPan;
+    const vp = getDioramaViewport(
+      canvasSize.w,
+      canvasSize.h,
+      drag.startPanX + dx,
+      drag.startPanY + dy,
+      zoom
+    );
+    panRef.current = { x: vp.clampedPanX, y: vp.clampedPanY };
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -241,7 +287,10 @@ export function NightWindowModal({
         e.clientY - rect.top,
         rect.width,
         rect.height,
-        panXRef.current,
+        panRef.current.x,
+        panRef.current.y,
+        zoom,
+        mapTheme,
         beacons
       );
       if (hit) {
@@ -249,6 +298,16 @@ export function NightWindowModal({
         setSelectedId(hit.id);
       }
     }
+  };
+
+  const handleToggleZoom = () => {
+    soundEngine.playSliderTick();
+    setZoom((z) => {
+      const next = z > 1.2 ? 1.04 : 1.42;
+      const vp = getDioramaViewport(canvasSize.w, canvasSize.h, panRef.current.x, panRef.current.y, next);
+      panRef.current = { x: vp.clampedPanX, y: vp.clampedPanY };
+      return next;
+    });
   };
 
   const handleSelectNextRooftop = useCallback(() => {
@@ -262,17 +321,13 @@ export function NightWindowModal({
   const handleRippleSelected = () => {
     if (!selectedBeacon || selectedBeacon.isOwn) return;
     const did = onSendRipple(selectedBeacon.id);
-    const from = ROOFTOP_ANCHORS['west-village'];
-    const to = ROOFTOP_ANCHORS[selectedBeacon.rooftopId];
-    if (from && to) {
-      flightsRef.current.push({
-        from: [from.x, from.y],
-        to: [to.x, to.y],
-        color: selectedBeacon.status === 'pausing' ? '#85A98C' : '#D97757',
-        startedAtMs: Date.now(),
-        durationMs: 920,
-      });
-    }
+    flightsRef.current.push({
+      fromId: 'west-village',
+      toId: selectedBeacon.rooftopId,
+      color: selectedBeacon.status === 'pausing' ? (isMapDark ? '#9AC5A3' : '#4E7557') : '#D97757',
+      startedAtMs: Date.now(),
+      durationMs: 920,
+    });
     if (did) {
       soundEngine.playTimerChime();
     } else {
@@ -301,22 +356,17 @@ export function NightWindowModal({
     soundEngine.playIgniteSpark();
     setDraft('');
     setSelectedId(created.id);
-    setEchoNotice('已点亮你的楼顶夜窗 · 片刻后河对岸或许会有回响');
+    setEchoNotice('已点亮你的纸楼屋顶 · 河对岸片刻后或许会有回响');
 
-    // Demo mode: simulate a gentle return star leaping across Brooklyn Bridge 2.2s later
     if (IS_GLOW_DEMO_MODE) {
       const t1 = window.setTimeout(() => {
-        const from = ROOFTOP_ANCHORS['dumbo'];
-        const to = ROOFTOP_ANCHORS['west-village'];
-        if (from && to) {
-          flightsRef.current.push({
-            from: [from.x, from.y],
-            to: [to.x, to.y],
-            color: '#85A98C',
-            startedAtMs: Date.now(),
-            durationMs: 960,
-          });
-        }
+        flightsRef.current.push({
+          fromId: 'dumbo',
+          toId: 'west-village',
+          color: isMapDark ? '#9AC5A3' : '#4E7557',
+          startedAtMs: Date.now(),
+          durationMs: 960,
+        });
         soundEngine.playTimerChime();
         onReceiveSimulatedEcho();
         setEchoNotice('✦ 收到来自 DUMBO 河岸的一次回响');
@@ -334,58 +384,132 @@ export function NightWindowModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--backdrop-scrim)] backdrop-blur-[2px] sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--backdrop-scrim)] backdrop-blur-[3px] sm:items-center sm:p-4"
           onClick={onClose}
           role="dialog"
           aria-modal="true"
           aria-labelledby="night-window-title"
         >
+          {/* Full-bleed V1 / V4 Handmade Paper Diorama Container */}
           <motion.div
             key="night-window-sheet"
+            ref={stageRef}
             initial={{ opacity: 0, y: 28, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 18, scale: 0.985 }}
             transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-            className="pb-safe max-h-[92dvh] w-full max-w-[460px] overflow-y-auto rounded-t-[26px] border border-[var(--paper-hairline)] bg-[var(--paper-surface)] px-5 pt-5 pb-5 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.32)] sm:rounded-[26px]"
+            className={`relative flex h-[88dvh] max-h-[780px] w-full max-w-[440px] flex-col overflow-hidden rounded-t-[28px] border shadow-[0_28px_64px_-20px_rgba(0,0,0,0.42)] sm:h-[750px] sm:rounded-[28px] ${
+              isMapDark
+                ? 'border-white/12 bg-[#161514] text-[#F4F2EC]'
+                : 'border-black/10 bg-[#ECE7DC] text-[#1F1E1D]'
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Header */}
-            <div className="flex items-start justify-between gap-2">
-              <div>
+            {/* Full-bleed 60fps Paper Diorama Canvas */}
+            <canvas
+              ref={canvasRef}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              style={{ width: '100%', height: '100%', touchAction: 'none' }}
+              className="absolute inset-0 z-0 block cursor-grab active:cursor-grabbing select-none"
+              role="img"
+              aria-label={`纽约东河${isMapDark ? '午夜' : '白昼'}手工纸雕沙盘，此刻 ${liveCount} 处亮灯天台`}
+            />
+
+            {/* Soft Top & Bottom Editorial Scrims (preserve 80%+ crisp paper artwork) */}
+            <div
+              className="pointer-events-none absolute inset-x-0 top-0 z-10 h-28"
+              style={{
+                background: isMapDark
+                  ? 'linear-gradient(180deg, rgba(16,15,14,0.82) 0%, rgba(16,15,14,0.42) 58%, rgba(16,15,14,0) 100%)'
+                  : 'linear-gradient(180deg, rgba(246,243,234,0.92) 0%, rgba(246,243,234,0.52) 60%, rgba(246,243,234,0) 100%)',
+              }}
+            />
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-72"
+              style={{
+                background: isMapDark
+                  ? 'linear-gradient(0deg, rgba(16,15,14,0.95) 0%, rgba(16,15,14,0.74) 55%, rgba(16,15,14,0) 100%)'
+                  : 'linear-gradient(0deg, rgba(246,243,234,0.96) 0%, rgba(246,243,234,0.78) 55%, rgba(246,243,234,0) 100%)',
+              }}
+            />
+
+            {/* Floating Top Chrome */}
+            <div className="pointer-events-none relative z-20 flex items-start justify-between gap-2 px-4 pt-4">
+              <div className="pointer-events-auto">
                 <div className="flex items-center gap-2">
                   <h2
                     id="night-window-title"
-                    className="font-editorial text-[22px] font-medium leading-tight text-[var(--ink-primary)]"
+                    className={`font-editorial text-[21px] font-medium leading-tight ${
+                      isMapDark ? 'text-[#F4F2EC]' : 'text-[#141413]'
+                    }`}
                   >
-                    夜窗 · <span className="italic font-normal text-[var(--ink-secondary)]">Glow</span>
+                    夜窗 ·{' '}
+                    <span className={`italic font-normal ${isMapDark ? 'text-[#C2BCB2]' : 'text-[#6A645B]'}`}>
+                      Glow
+                    </span>
                   </h2>
                   {IS_GLOW_DEMO_MODE && (
-                    <span className="rounded-full bg-[var(--clay-tint)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--clay-deep)]">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-medium backdrop-blur-md ${
+                        isMapDark
+                          ? 'bg-[#D97757]/22 text-[#F3B097] border border-[#D97757]/35'
+                          : 'bg-[#F4E5DE]/90 text-[#964527] border border-[#E2C3B4]'
+                      }`}
+                    >
                       NYC · 演示
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 text-[11.5px] text-[var(--ink-muted)]">
-                  同城街区模糊坐标 · 绝不暴露门牌 · 零私信
+                <p className={`mt-0.5 text-[11px] ${isMapDark ? 'text-[#C4BEB3]/80' : 'text-[#5C574F]/85'}`}>
+                  街区级模糊坐标 · 拖拽细看纸雕东河
                 </p>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="pointer-events-auto flex items-center gap-1.5">
+                {/* Day / Night Twin Paper Diorama Switcher */}
                 <button
                   type="button"
                   onClick={() => {
                     soundEngine.playSliderTick();
-                    onToggleHideDistrict();
+                    setMapTheme((m) => (m === 'dark' ? 'light' : 'dark'));
                   }}
-                  className="whitespace-nowrap rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-canvas)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors"
-                  title="切换是否显示所属模糊街区"
+                  className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium backdrop-blur-md transition-colors ${
+                    isMapDark
+                      ? 'border-white/14 bg-[#1C1B19]/75 text-[#E8E2D7] hover:bg-[#2A2825]/85'
+                      : 'border-black/10 bg-[#FAF9F5]/85 text-[#3F3B35] hover:bg-white'
+                  }`}
+                  title="切换白昼 / 午夜手工纸雕沙盘"
+                  aria-label="切换白昼或午夜纸雕沙盘"
                 >
-                  {prefs.hideDistrict ? '隐为远方' : '显街区'}
+                  {isMapDark ? <Moon className="h-3.5 w-3.5 text-[#E8C29B]" /> : <Sun className="h-3.5 w-3.5 text-[#C15F3C]" />}
+                  <span>{isMapDark ? '午夜' : '白昼'}</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleZoom}
+                  className={`flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition-colors ${
+                    isMapDark
+                      ? 'border-white/14 bg-[#1C1B19]/75 text-[#DCD6CC] hover:bg-[#2A2825]/85'
+                      : 'border-black/10 bg-[#FAF9F5]/85 text-[#47433D] hover:bg-white'
+                  }`}
+                  title={zoom > 1.2 ? '还原全景' : '放大细看纸雕街区'}
+                  aria-label={zoom > 1.2 ? '还原全景' : '放大细看纸雕街区'}
+                >
+                  {zoom > 1.2 ? <ZoomOut className="h-3.5 w-3.5" /> : <ZoomIn className="h-3.5 w-3.5" />}
+                </button>
+
                 <button
                   type="button"
                   onClick={onClose}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
+                  className={`flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition-colors ${
+                    isMapDark
+                      ? 'border-white/14 bg-[#1C1B19]/75 text-[#DCD6CC] hover:bg-[#2A2825]/85'
+                      : 'border-black/10 bg-[#FAF9F5]/85 text-[#47433D] hover:bg-white'
+                  }`}
                   aria-label="关闭夜窗电台"
                 >
                   <X className="h-4 w-4" />
@@ -393,190 +517,252 @@ export function NightWindowModal({
               </div>
             </div>
 
-            {/* A4 Isometric Pop-Up Paper Riverfront Map */}
-            <div
-              ref={canvasWrapRef}
-              className="relative mt-3.5 h-[276px] w-full overflow-hidden rounded-[22px] border border-[var(--paper-hairline)] bg-[var(--paper-oatmeal)] sm:h-[296px]"
-            >
-              <canvas
-                ref={canvasRef}
-                onPointerDown={handleCanvasPointerDown}
-                onPointerMove={handleCanvasPointerMove}
-                onPointerUp={handleCanvasPointerUp}
-                onPointerCancel={handleCanvasPointerUp}
-                style={{ width: '100%', height: '100%', touchAction: 'none' }}
-                className="block cursor-grab active:cursor-grabbing select-none"
-                role="img"
-                aria-label={`纽约东河立体折纸同城地图，此刻 ${liveCount} 处亮灯天台`}
-              />
+            {/* Bottom Floating Translucent Editorial Dock */}
+            <div className="pb-safe pointer-events-none relative z-20 mt-auto flex flex-col gap-2 px-4 pb-4">
+              {/* Quiet Status Pills */}
+              <div className="pointer-events-auto flex items-center justify-between gap-2 text-[10.5px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playSliderTick();
+                    onToggleHideDistrict();
+                  }}
+                  className={`rounded-full px-2.5 py-1 backdrop-blur-md transition-colors ${
+                    isMapDark
+                      ? 'bg-[#171614]/68 text-[#DDD7CC] border border-white/10'
+                      : 'bg-[#FAF9F5]/82 text-[#45403A] border border-black/8'
+                  }`}
+                >
+                  {prefs.hideDistrict ? '你：隐为远方' : '你：下城 · 显街区'}
+                </button>
 
-              <div className="pointer-events-none absolute top-2.5 left-3 right-3 flex items-center justify-between text-[10.5px] text-[var(--ink-muted)]">
-                <span className="font-editorial italic opacity-85">Lower Manhattan</span>
-                <span className="font-editorial italic opacity-85">Brooklyn</span>
+                <span
+                  className={`rounded-full px-2.5 py-1 tabular-nums backdrop-blur-md ${
+                    isMapDark
+                      ? 'bg-[#171614]/68 text-[#DDD7CC] border border-white/10'
+                      : 'bg-[#FAF9F5]/82 text-[#45403A] border border-black/8'
+                  }`}
+                >
+                  此刻 {liveCount} 处亮灯
+                </span>
               </div>
 
-              <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-[10.5px] text-[var(--ink-muted)]">
-                <span>轻点任意天台 · 左右拖览东河</span>
-                <span className="tabular-nums">{liveCount} 处亮灯</span>
-              </div>
-            </div>
-
-            {/* Active Rooftop Note Card */}
-            {selectedBeacon ? (
-              <div className="mt-3.5 rounded-[20px] border border-[var(--paper-hairline)] bg-[var(--paper-canvas)] px-4 py-3.5">
-                <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                  <span className="truncate text-[var(--ink-muted)] tabular-nums">
-                    {formatTimeHHMM(selectedBeacon.createdAtMs)} · {selectedBeacon.districtCn}
-                  </span>
-                  <span
-                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                      selectedBeacon.status === 'pausing'
-                        ? 'bg-[var(--earth-sage)] text-[var(--earth-sage-ink)]'
+              {/* Active Rooftop Glass Paper Card */}
+              {selectedBeacon ? (
+                <div
+                  className={`pointer-events-auto rounded-[22px] border px-4 py-3.5 backdrop-blur-md ${
+                    isMapDark
+                      ? 'border-white/12 bg-[#181715]/84 shadow-[0_14px_30px_-14px_rgba(0,0,0,0.55)]'
+                      : 'border-black/9 bg-white/88 shadow-[0_14px_30px_-18px_rgba(20,20,19,0.22)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className={`truncate tabular-nums ${isMapDark ? 'text-[#BDB7AC]' : 'text-[#6D675E]'}`}>
+                      {formatTimeHHMM(selectedBeacon.createdAtMs)} · {selectedBeacon.districtCn}
+                    </span>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10.5px] font-medium ${
+                        selectedBeacon.status === 'pausing'
+                          ? isMapDark
+                            ? 'bg-[#7D9C82]/22 text-[#BEDAC4]'
+                            : 'bg-[#E6EFE8] text-[#3B5B42]'
+                          : selectedBeacon.status === 'ignited'
+                            ? isMapDark
+                              ? 'bg-[#D97757]/22 text-[#F5B59D]'
+                              : 'bg-[#F4E6DF] text-[#9A482A]'
+                            : isMapDark
+                              ? 'bg-white/8 text-[#B2ACA1]'
+                              : 'bg-[#EFECE3] text-[#7A746A]'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          selectedBeacon.status === 'pausing'
+                            ? 'bg-[#7D9C82]'
+                            : selectedBeacon.status === 'ignited'
+                              ? 'bg-[#D97757]'
+                              : 'bg-[#9C958A]'
+                        }`}
+                      />
+                      {selectedBeacon.status === 'pausing'
+                        ? `静候中${selectedBeacon.pauseRemainingMin ? ` · ${selectedBeacon.pauseRemainingMin}m` : ''}`
                         : selectedBeacon.status === 'ignited'
-                          ? 'bg-[var(--clay-tint)] text-[var(--clay-deep)]'
-                          : 'bg-[var(--paper-recessed)] text-[var(--ink-muted)]'
+                          ? `点燃${selectedBeacon.tag ? ` · ${selectedBeacon.tag}` : ''}`
+                          : '24h 余温'}
+                    </span>
+                  </div>
+
+                  <p
+                    className={`font-editorial mt-2 text-[15.5px] leading-[1.6] ${
+                      isMapDark ? 'text-[#F4F2EC]' : 'text-[#1F1E1D]'
                     }`}
                   >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        selectedBeacon.status === 'pausing'
-                          ? 'bg-[#6F9477]'
-                          : selectedBeacon.status === 'ignited'
-                            ? 'bg-[#D97757]'
-                            : 'bg-[var(--ink-muted)]'
-                      }`}
-                    />
-                    {selectedBeacon.status === 'pausing'
-                      ? `静候中${selectedBeacon.pauseRemainingMin ? ` · 还剩 ${selectedBeacon.pauseRemainingMin}m` : ''}`
-                      : selectedBeacon.status === 'ignited'
-                        ? `点燃${selectedBeacon.tag ? ` · ${selectedBeacon.tag}` : ''}`
-                        : '24h 余温'}
-                  </span>
-                </div>
+                    “{selectedBeacon.text}”
+                  </p>
 
-                <p className="font-editorial mt-2.5 text-[16px] leading-[1.65] text-[var(--ink-primary)]">
-                  “{selectedBeacon.text}”
-                </p>
-
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                  {selectedBeacon.isOwn ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--paper-recessed)] px-3 py-1.5 text-[12px] text-[var(--ink-secondary)] tabular-nums">
-                      <Sparkles className="h-3.5 w-3.5 text-[var(--clay-primary)]" />
-                      <span>已收到 {selectedBeacon.ripplesCount} 次隔空星芒</span>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleRippleSelected}
-                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-all active:scale-[0.97] ${
-                        selectedBeacon.status === 'pausing'
-                          ? 'bg-[var(--earth-sage)] text-[var(--ink-primary)] hover:opacity-90'
-                          : 'bg-[var(--clay-tint)] text-[var(--clay-deep)] border border-[var(--clay-border)] hover:opacity-90'
-                      }`}
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>
-                        {selectedBeacon.hasRippledByMe
-                          ? `已送去星芒 · ${selectedBeacon.ripplesCount}`
-                          : selectedBeacon.status === 'pausing'
-                            ? `顺着大桥送去星芒 · ${selectedBeacon.ripplesCount}`
-                            : `隔空借一点光 · ${selectedBeacon.ripplesCount}`}
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                    {selectedBeacon.isOwn ? (
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] tabular-nums ${
+                          isMapDark ? 'bg-white/8 text-[#CFC9BE]' : 'bg-[#F0EEE6] text-[#58534B]'
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-[#D97757]" />
+                        <span>已收到 {selectedBeacon.ripplesCount} 次隔空星芒</span>
                       </span>
-                    </button>
-                  )}
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleRippleSelected}
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-[11.5px] font-medium transition-all active:scale-[0.97] ${
+                          selectedBeacon.status === 'pausing'
+                            ? isMapDark
+                              ? 'border-[#7D9C82]/45 bg-[#7D9C82]/22 text-[#C8E3CE] hover:bg-[#7D9C82]/30'
+                              : 'border-[#C6DBC9] bg-[#E7F0E8] text-[#3B5B42] hover:bg-[#DCEADB]'
+                            : isMapDark
+                              ? 'border-[#D97757]/45 bg-[#D97757]/22 text-[#F6B7A0] hover:bg-[#D97757]/30'
+                              : 'border-[#E3C5B6] bg-[#F4E6DF] text-[#9A482A] hover:bg-[#EEDAD0]'
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>
+                          {selectedBeacon.hasRippledByMe
+                            ? `已送去星芒 · ${selectedBeacon.ripplesCount}`
+                            : selectedBeacon.status === 'pausing'
+                              ? `顺着大桥送去星芒 · ${selectedBeacon.ripplesCount}`
+                              : `隔空借一点光 · ${selectedBeacon.ripplesCount}`}
+                        </span>
+                      </button>
+                    )}
 
-                  <div className="flex items-center gap-2 text-[11.5px] text-[var(--ink-muted)]">
-                    <button
-                      type="button"
-                      onClick={handleSelectNextRooftop}
-                      className="whitespace-nowrap rounded-full px-2 py-1 hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
-                    >
-                      换座天台
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDismissSelected}
-                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 hover:bg-[var(--paper-hover)] hover:text-[var(--ink-primary)] transition-colors"
-                      title="轻轻吹散这张纸条"
-                    >
-                      <Wind className="h-3 w-3" />
-                      <span>吹散</span>
-                    </button>
+                    <div className={`flex items-center gap-1.5 text-[11px] ${isMapDark ? 'text-[#9F988D]' : 'text-[#7F786E]'}`}>
+                      <button
+                        type="button"
+                        onClick={handleSelectNextRooftop}
+                        className={`whitespace-nowrap rounded-full px-2 py-1 transition-colors ${
+                          isMapDark ? 'hover:bg-white/8 hover:text-[#F4F2EC]' : 'hover:bg-black/5 hover:text-[#141413]'
+                        }`}
+                      >
+                        换座天台
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDismissSelected}
+                        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 transition-colors ${
+                          isMapDark ? 'hover:bg-white/8 hover:text-[#F4F2EC]' : 'hover:bg-black/5 hover:text-[#141413]'
+                        }`}
+                        title="轻轻吹散这张纸条"
+                      >
+                        <Wind className="h-3 w-3" />
+                        <span>吹散</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ) : (
-              <div className="mt-3.5 flex flex-col items-center rounded-[20px] bg-[var(--paper-canvas)] px-4 py-6 text-center">
-                <p className="font-editorial text-[15px] text-[var(--ink-primary)]">河岸此刻一片静谧</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playSliderTick();
-                    onResetDemo();
-                  }}
-                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-surface)] px-3.5 py-1.5 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              ) : (
+                <div
+                  className={`pointer-events-auto flex flex-col items-center rounded-[22px] border px-4 py-5 text-center backdrop-blur-md ${
+                    isMapDark ? 'border-white/12 bg-[#181715]/84' : 'border-black/9 bg-white/88'
+                  }`}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>重新点亮演示夜窗</span>
-                </button>
-              </div>
-            )}
+                  <p className="font-editorial text-[15px]">东河两岸此刻一片静谧</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playSliderTick();
+                      onResetDemo();
+                    }}
+                    className={`mt-2 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11.5px] ${
+                      isMapDark ? 'border-white/15 bg-white/8 text-[#E8E2D7]' : 'border-black/10 bg-[#FAF9F5] text-[#45403A]'
+                    }`}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>重新点亮演示夜窗</span>
+                  </button>
+                </div>
+              )}
 
-            {/* Demo experience trigger for C1 Pocket Watch cross-river companion ripple */}
-            {IS_GLOW_DEMO_MODE && (
-              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-[14px] bg-[var(--paper-recessed)]/75 px-3.5 py-2 text-[11.5px]">
-                <span className="truncate text-[var(--ink-secondary)]">
-                  {echoNotice ?? '演示联动：体验河对岸轻点「陪你」穿透回主舞台怀表'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playSliderTick();
-                    onTriggerDemoWatchRipple(selectedBeacon?.districtCn ?? 'DUMBO 河岸');
-                  }}
-                  className="shrink-0 whitespace-nowrap rounded-full bg-[var(--paper-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--clay-deep)] shadow-[0_1px_2px_rgba(0,0,0,0.06)] hover:opacity-90"
+              {/* Compact Demo Pocket Watch Companion Trigger */}
+              {IS_GLOW_DEMO_MODE && (
+                <div
+                  className={`pointer-events-auto flex items-center justify-between gap-2 rounded-[14px] border px-3 py-1.5 text-[11px] backdrop-blur-md ${
+                    isMapDark
+                      ? 'border-white/10 bg-[#1A1917]/78 text-[#BDB7AC]'
+                      : 'border-black/8 bg-[#FAF9F5]/84 text-[#5E5850]'
+                  }`}
                 >
-                  试看怀表涟漪
-                </button>
-              </div>
-            )}
+                  <span className="truncate">{echoNotice ?? '演示联动：体验河对岸轻点「陪你」穿透回主舞台怀表'}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playSliderTick();
+                      onTriggerDemoWatchRipple(selectedBeacon?.districtCn ?? 'DUMBO 河岸');
+                    }}
+                    className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10.5px] font-medium transition-opacity hover:opacity-90 ${
+                      isMapDark ? 'bg-[#D97757]/25 text-[#F6B7A0]' : 'bg-[#F4E6DF] text-[#9A482A]'
+                    }`}
+                  >
+                    试看怀表涟漪
+                  </button>
+                </div>
+              )}
 
-            {/* Bottom Note Composer to light up own rooftop */}
-            <form onSubmit={handleSubmitNote} className="mt-3 flex items-center gap-1.5 rounded-full border border-[var(--paper-hairline)] bg-[var(--paper-canvas)] py-1.5 pr-1.5 pl-2">
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playSliderTick();
-                  setOwnStatus((s) => (s === 'ignited' ? 'pausing' : 'ignited'));
-                }}
-                className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                  ownStatus === 'pausing'
-                    ? 'bg-[var(--earth-sage)] text-[var(--earth-sage-ink)]'
-                    : 'bg-[var(--clay-tint)] text-[var(--clay-deep)]'
+              {/* Bottom Rooftop Composer */}
+              <form
+                onSubmit={handleSubmitNote}
+                className={`pointer-events-auto flex items-center gap-1.5 rounded-full border py-1.5 pr-1.5 pl-2 backdrop-blur-md ${
+                  isMapDark
+                    ? 'border-white/14 bg-[#1E1C1A]/90 text-[#F4F2EC]'
+                    : 'border-black/10 bg-[#FAF9F5]/94 text-[#1F1E1D]'
                 }`}
-                title="切换你楼顶的灯火状态"
               >
-                {ownStatus === 'pausing' ? '静候' : '点燃'}
-              </button>
-              <input
-                id="night-window-note-input"
-                name="nightWindowNote"
-                type="text"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                maxLength={GLOW_MAX_TEXT_LEN}
-                placeholder="在你的楼顶留一盏今夜灯火（36字内）…"
-                aria-label="在你的楼顶留一盏今夜灯火"
-                className="min-w-0 flex-1 bg-transparent px-1 text-[12.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!draft.trim()}
-                className="shrink-0 whitespace-nowrap rounded-full bg-[var(--cta-bg)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--cta-ink)] hover:bg-[var(--cta-hover)] disabled:opacity-40 transition"
-              >
-                点亮
-              </button>
-            </form>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playSliderTick();
+                    setOwnStatus((s) => (s === 'ignited' ? 'pausing' : 'ignited'));
+                  }}
+                  className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    ownStatus === 'pausing'
+                      ? isMapDark
+                        ? 'bg-[#7D9C82]/25 text-[#C3DFCA]'
+                        : 'bg-[#E6EFE8] text-[#3B5B42]'
+                      : isMapDark
+                        ? 'bg-[#D97757]/25 text-[#F6B7A0]'
+                        : 'bg-[#F4E6DF] text-[#9A482A]'
+                  }`}
+                  title="切换你楼顶的灯火状态"
+                >
+                  {ownStatus === 'pausing' ? '静候' : '点燃'}
+                </button>
+                <input
+                  id="night-window-note-input"
+                  name="nightWindowNote"
+                  type="text"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  maxLength={GLOW_MAX_TEXT_LEN}
+                  placeholder="在你的纸楼屋顶留一盏今夜灯火…"
+                  aria-label="在你的纸楼屋顶留一盏今夜灯火"
+                  className={`min-w-0 flex-1 bg-transparent px-1 text-[12px] focus:outline-none ${
+                    isMapDark
+                      ? 'text-[#F4F2EC] placeholder:text-[#968F84]'
+                      : 'text-[#1F1E1D] placeholder:text-[#847D73]'
+                  }`}
+                />
+                <button
+                  type="submit"
+                  disabled={!draft.trim()}
+                  className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11.5px] font-medium transition disabled:opacity-40 ${
+                    isMapDark
+                      ? 'bg-[#F4F2EC] text-[#161514] hover:bg-white'
+                      : 'bg-[#141413] text-[#FAF9F5] hover:bg-[#2A2927]'
+                  }`}
+                >
+                  点亮
+                </button>
+              </form>
+            </div>
           </motion.div>
         </motion.div>
       )}
